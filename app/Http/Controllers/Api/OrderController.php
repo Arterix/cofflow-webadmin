@@ -37,7 +37,7 @@ class OrderController extends Controller
     {
         $orders = Order::with(['items.menu', 'items.condiments'])
             ->where('user_id', $request->user()->id)
-            ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
+            ->when($request->query('status'), fn($q, $s) => $q->where('status', $s))
             ->orderByDesc('created_at')
             ->get();
 
@@ -71,18 +71,18 @@ class OrderController extends Controller
     {
         $data = $request->validate([
             'promo_code' => ['nullable', 'string', 'max:50'],
-            'voucher_id' => ['nullable', 'integer'],
             ...$this->itemRules(),
         ]);
 
         $user = $request->user();
         $this->validateItemCondiments($data['items']);
 
-        $voucher = ! empty($data['voucher_id'])
-            ? $this->loyaltyService->findUsableVoucher((int) $data['voucher_id'], $user)
-            : null;
-
-        $calc = $this->discountService->calculateOrderTotal($data['items'], $data['promo_code'] ?? null, $voucher);
+        $tier = $this->memberTier($user, 'preorder');
+        $calc = $this->discountService->calculateOrderTotal(
+            $data['items'],
+            $data['promo_code'] ?? null,
+            $tier ? $this->loyaltyService->settings()->discountFor($tier) : 0
+        );
 
         $estimatedPoints = $user->isCustomer()
             ? $this->loyaltyService->pointsFor($calc['item_breakdown'])
@@ -92,7 +92,8 @@ class OrderController extends Controller
             'subtotal' => $calc['subtotal'],
             'item_discount' => $calc['item_discount'],
             'promo_discount' => $calc['promo_discount'],
-            'voucher_discount' => $calc['voucher_discount'],
+            'member_tier' => $tier,
+            'tier_discount' => $calc['tier_discount'],
             'discount_amount' => $calc['discount_amount'],
             'total' => $calc['total'],
             'estimated_points' => $estimatedPoints,
@@ -111,6 +112,16 @@ class OrderController extends Controller
         ];
     }
 
+    /** Tier untuk potongan member: hanya pesanan aplikasi oleh customer saat program poin aktif. */
+    private function memberTier(\App\Models\User $user, string $orderType): ?string
+    {
+        if ($orderType !== 'preorder' || ! $user->isCustomer() || ! $this->loyaltyService->settings()->is_enabled) {
+            return null;
+        }
+
+        return $user->tier;
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -119,7 +130,6 @@ class OrderController extends Controller
             'payment_channel' => ['nullable', 'in:bca,bni,bri,mandiri'],
             'pickup_time' => ['nullable', 'date'],
             'promo_code' => ['nullable', 'string', 'max:50'],
-            'voucher_id' => ['nullable', 'integer'],
             'notes' => ['nullable', 'string'],
             ...$this->itemRules(),
         ]);
@@ -137,18 +147,13 @@ class OrderController extends Controller
         $this->validateItemCondiments($data['items']);
 
         $user = $request->user();
-        if (! empty($data['voucher_id']) && $data['order_type'] !== 'preorder') {
-            return $this->error('Voucher poin hanya untuk pesanan dari aplikasi', 422);
-        }
-        $voucher = ! empty($data['voucher_id'])
-            ? $this->loyaltyService->findUsableVoucher((int) $data['voucher_id'], $user)
-            : null;
+        $tier = $this->memberTier($user, $data['order_type']);
 
         // 2. Calculate total (outside transaction — read-only, no locking needed)
         $calc = $this->discountService->calculateOrderTotal(
             $data['items'],
             $data['promo_code'] ?? null,
-            $voucher
+            $tier ? $this->loyaltyService->settings()->discountFor($tier) : 0
         );
 
         $pointsBase = $data['order_type'] === 'preorder' && $user->isCustomer()
@@ -161,12 +166,7 @@ class OrderController extends Controller
         //    transaction. If stock is insufficient the transaction rolls back and
         //    a ValidationException bubbles up to the client.
         $criticals = [];
-        $order = DB::transaction(function () use ($request, $data, $calc, $pointsBase, $voucher, &$criticals) {
-            // Re-check under lock so the same voucher can't be spent by two parallel checkouts
-            if ($voucher) {
-                $voucher = $this->loyaltyService->lockVoucherForOrder($voucher->id, $request->user());
-            }
-
+        $order = DB::transaction(function () use ($request, $data, $calc, $pointsBase, $tier, &$criticals) {
             $order = Order::create([
                 'user_id' => $request->user()->id,
                 'cashier_id' => $request->user()->isKasir() || $request->user()->isAdmin()
@@ -179,19 +179,15 @@ class OrderController extends Controller
                 'payment_channel' => $data['payment_channel'] ?? null,
                 'queue_number' => $this->queueService->generateQueueNumber(),
                 'pickup_time' => $data['pickup_time'] ?? null,
-                'promo_code' => $data['promo_code'] ?? null,
+                'promo_code' => $calc['promo']?->code,
                 'subtotal' => $calc['subtotal'],
                 'discount_amount' => $calc['discount_amount'],
                 'total' => $calc['total'],
-                'user_voucher_id' => $voucher?->id,
-                'voucher_discount' => $calc['voucher_discount'],
+                'member_tier' => $tier,
+                'tier_discount' => $calc['tier_discount'],
                 'points_base' => $pointsBase,
                 'notes' => $data['notes'] ?? null,
             ]);
-
-            if ($voucher) {
-                $this->loyaltyService->markVoucherUsed($voucher, $order);
-            }
 
             foreach ($data['items'] as $idx => $item) {
                 $breakdown = $calc['item_breakdown'][$idx];
@@ -250,7 +246,7 @@ class OrderController extends Controller
                     $this->stockService->restoreForOrder($order->load('items.condiments'));
                     $order->update(['status' => 'cancelled', 'payment_status' => 'unpaid']);
                 });
-                return $this->error('Gagal membuat QRIS: '.$e->getMessage(), 502);
+                return $this->error('Gagal membuat QRIS: ' . $e->getMessage(), 502);
             }
         } elseif ($order->payment_method === 'virtual_account') {
             try {
@@ -265,7 +261,7 @@ class OrderController extends Controller
                     $this->stockService->restoreForOrder($order->load('items.condiments'));
                     $order->update(['status' => 'cancelled', 'payment_status' => 'unpaid']);
                 });
-                return $this->error('Gagal membuat Virtual Account: '.$e->getMessage(), 502);
+                return $this->error('Gagal membuat Virtual Account: ' . $e->getMessage(), 502);
             }
         }
 
@@ -322,7 +318,7 @@ class OrderController extends Controller
 
             $menuGroups = $menu->condimentGroups;
             $allValidOptionIds = $menuGroups
-                ->flatMap(fn ($g) => $g->options->pluck('id'))
+                ->flatMap(fn($g) => $g->options->pluck('id'))
                 ->all();
 
             // 1. Verify every option ID belongs to a condiment group of this menu

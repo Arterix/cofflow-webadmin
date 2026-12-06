@@ -6,7 +6,6 @@ use App\Models\EventDiscount;
 use App\Models\Menu;
 use App\Models\ProductDiscount;
 use App\Models\PromoCode;
-use App\Models\UserVoucher;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
@@ -29,7 +28,7 @@ class DiscountService
     {
         $date ??= Carbon::today();
 
-        return EventDiscount::whereHas('menus', fn ($q) => $q->where('menus.id', $menuId))
+        return EventDiscount::whereHas('menus', fn($q) => $q->where('menus.id', $menuId))
             ->where('is_active', true)
             ->whereDate('start_date', '<=', $date)
             ->whereDate('end_date', '>=', $date)
@@ -77,7 +76,7 @@ class DiscountService
 
         if ($subtotal < (float) $promo->min_order) {
             throw ValidationException::withMessages([
-                'promo_code' => ['Minimum order Rp '.number_format((float) $promo->min_order, 0, ',', '.')],
+                'promo_code' => ['Minimum order Rp ' . number_format((float) $promo->min_order, 0, ',', '.')],
             ]);
         }
 
@@ -88,15 +87,10 @@ class DiscountService
 
     /**
      * @param  array<int, array{menu_id:int, quantity:int, condiment_option_ids?:array<int>}>  $items
+     * @param  float  $tierPercent  Persen potongan member (0 = tanpa potongan tier)
      */
-    public function calculateOrderTotal(array $items, ?string $promoCode = null, ?UserVoucher $voucher = null): array
+    public function calculateOrderTotal(array $items, ?string $promoCode = null, float $tierPercent = 0): array
     {
-        if ($promoCode && $voucher) {
-            throw ValidationException::withMessages([
-                'voucher_id' => ['Pilih salah satu: voucher poin atau kode promo'],
-            ]);
-        }
-
         $today = Carbon::today();
         $subtotal = 0.0;
         $totalItemDiscount = 0.0;
@@ -164,38 +158,33 @@ class DiscountService
             $promoModel = $result['promo'];
         }
 
-        $voucherDiscount = $voucher ? $this->calcVoucher($voucher, $subtotal) : 0.0;
+        $tierDiscount = $tierPercent > 0
+            ? $this->amountFromRule('percentage', $tierPercent, $subtotal)
+            : 0.0;
 
-        $total = max(0, $subtotal - $promoDiscount - $voucherDiscount);
-        $discountAmount = $totalItemDiscount + $promoDiscount + $voucherDiscount;
+        // Potongan tier tidak digabung dengan kode promo: pakai yang lebih besar.
+        if ($promoModel && $tierDiscount > 0) {
+            if ($tierDiscount > $promoDiscount) {
+                $promoDiscount = 0.0;
+                $promoModel = null;
+            } else {
+                $tierDiscount = 0.0;
+            }
+        }
+
+        $total = max(0, $subtotal - $promoDiscount - $tierDiscount);
+        $discountAmount = $totalItemDiscount + $promoDiscount + $tierDiscount;
 
         return [
             'subtotal' => round($subtotal, 2),
             'discount_amount' => round($discountAmount, 2),
             'item_discount' => round($totalItemDiscount, 2),
             'promo_discount' => round($promoDiscount, 2),
-            'voucher_discount' => round($voucherDiscount, 2),
+            'tier_discount' => round($tierDiscount, 2),
             'total' => round($total, 2),
             'item_breakdown' => $itemBreakdown,
             'promo' => $promoModel,
-            'voucher' => $voucher,
         ];
-    }
-
-    public function calcVoucher(UserVoucher $voucher, float $subtotal): float
-    {
-        if ($subtotal < (float) $voucher->min_order) {
-            throw ValidationException::withMessages([
-                'voucher_id' => ['Voucher butuh minimum order Rp '.number_format((float) $voucher->min_order, 0, ',', '.')],
-            ]);
-        }
-
-        $amount = $this->amountFromRule($voucher->type, (float) $voucher->value, $subtotal);
-        if ($voucher->max_discount !== null) {
-            $amount = min($amount, (float) $voucher->max_discount);
-        }
-
-        return $amount;
     }
 
     private function amountFromRule(string $type, float $value, float $base): float
@@ -238,11 +227,11 @@ class DiscountService
      */
     private function batchActiveEventDiscounts(array $menuIds, Carbon $date): Collection
     {
-        $eventDiscounts = EventDiscount::whereHas('menus', fn ($q) => $q->whereIn('menus.id', $menuIds))
+        $eventDiscounts = EventDiscount::whereHas('menus', fn($q) => $q->whereIn('menus.id', $menuIds))
             ->where('is_active', true)
             ->whereDate('start_date', '<=', $date)
             ->whereDate('end_date', '>=', $date)
-            ->with(['menus' => fn ($q) => $q->whereIn('menus.id', $menuIds)])
+            ->with(['menus' => fn($q) => $q->whereIn('menus.id', $menuIds)])
             ->get();
 
         // Group by menu_id for O(1) lookup

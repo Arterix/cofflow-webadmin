@@ -40,7 +40,7 @@ class OrderApiTest extends TestCase
                 ],
             ]);
 
-        $response->assertStatus(200)
+        $response->assertStatus(201)
             ->assertJson(['success' => true]);
 
         $data = $response->json('data');

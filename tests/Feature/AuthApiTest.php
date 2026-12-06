@@ -18,7 +18,7 @@ class AuthApiTest extends TestCase
             'password' => 'password123',
         ]);
 
-        $response->assertStatus(200)
+        $response->assertStatus(201)
             ->assertJsonStructure([
                 'success',
                 'data' => ['token', 'user'],
@@ -117,10 +117,13 @@ class AuthApiTest extends TestCase
     public function test_logout_invalidates_token(): void
     {
         $user = User::factory()->create();
+        $token = $user->createToken('test')->plainTextToken;
 
-        $response = $this->actingAs($user, 'sanctum')
+        $response = $this->withToken($token)
             ->postJson('/api/auth/logout');
 
         $response->assertStatus(200);
+
+        $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 }

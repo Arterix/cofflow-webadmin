@@ -6,10 +6,9 @@ use App\Models\LoyaltySetting;
 use App\Models\Menu;
 use App\Models\MenuCategory;
 use App\Models\Order;
-use App\Models\PointReward;
 use App\Models\PointTransaction;
+use App\Models\PromoCode;
 use App\Models\User;
-use App\Models\UserVoucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -28,12 +27,18 @@ class LoyaltyPointsTest extends TestCase
         parent::setUp();
 
         $this->customer = User::create([
-            'name' => 'Cust', 'email' => 'cust@test.com', 'password' => 'password',
-            'role' => 'customer', 'is_active' => true,
+            'name' => 'Cust',
+            'email' => 'cust@test.com',
+            'password' => 'password',
+            'role' => 'customer',
+            'is_active' => true,
         ]);
         $this->kasir = User::create([
-            'name' => 'Kasir', 'email' => 'kasir@test.com', 'password' => 'password',
-            'role' => 'kasir', 'is_active' => true,
+            'name' => 'Kasir',
+            'email' => 'kasir@test.com',
+            'password' => 'password',
+            'role' => 'kasir',
+            'is_active' => true,
         ]);
 
         $cat = MenuCategory::create(['name' => 'Coffee', 'slug' => 'coffee']);
@@ -72,6 +77,7 @@ class LoyaltyPointsTest extends TestCase
         Sanctum::actingAs($this->customer);
         $this->getJson('/api/loyalty')
             ->assertOk()
+            ->assertJsonPath('data.points', 0)
             ->assertJsonPath('data.points_balance', 0)
             ->assertJsonPath('data.tier', 'bronze');
     }
@@ -127,69 +133,85 @@ class LoyaltyPointsTest extends TestCase
         $this->assertSame(0, PointTransaction::count());
     }
 
-    public function test_redeem_requires_enough_points_and_tier(): void
+    public function test_tier_discount_applies_to_app_orders_by_tier(): void
     {
-        $reward = PointReward::create(['name' => 'Rp10k', 'type' => 'nominal', 'value' => 10000, 'points_cost' => 100, 'min_tier' => 'bronze']);
-        $gold = PointReward::create(['name' => 'Gold', 'type' => 'percentage', 'value' => 50, 'points_cost' => 10, 'min_tier' => 'gold']);
-
-        Sanctum::actingAs($this->customer);
-        $this->postJson("/api/loyalty/rewards/{$reward->id}/redeem")->assertStatus(422);
-
-        $this->customer->forceFill(['points_balance' => 150])->save();
-        $this->postJson("/api/loyalty/rewards/{$gold->id}/redeem")->assertStatus(422);
-
-        $this->postJson("/api/loyalty/rewards/{$reward->id}/redeem")->assertCreated();
-        $this->assertSame(50, $this->customer->fresh()->points_balance);
-        $this->assertSame(1, UserVoucher::where('user_id', $this->customer->id)->where('status', 'available')->count());
-    }
-
-    public function test_voucher_discount_reduces_total_not_points_and_cannot_combine_with_promo(): void
-    {
-        $this->customer->forceFill(['points_balance' => 200])->save();
-        $reward = PointReward::create([
-            'name' => '20%', 'type' => 'percentage', 'value' => 20, 'max_discount' => 5000,
-            'min_order' => 30000, 'points_cost' => 150, 'min_tier' => 'bronze',
-        ]);
-        Sanctum::actingAs($this->customer);
-        $voucherId = $this->postJson("/api/loyalty/rewards/{$reward->id}/redeem")->json('data.id');
+        LoyaltySetting::current()->update(['silver_discount' => 5, 'gold_discount' => 10]);
+        $this->customer->forceFill(['lifetime_points' => 200])->save(); // gold
 
         $items = [['menu_id' => $this->latte->id, 'quantity' => 1], ['menu_id' => $this->croissant->id, 'quantity' => 1]];
-        $this->postJson('/api/orders/quote', ['items' => $items, 'voucher_id' => $voucherId])
+
+        Sanctum::actingAs($this->customer->fresh());
+        $this->postJson('/api/orders/quote', ['items' => $items])
             ->assertOk()
-            ->assertJsonPath('data.voucher_discount', 5000)
-            ->assertJsonPath('data.total', 37000)
-            ->assertJsonPath('data.estimated_points', 2);
+            ->assertJsonPath('data.member_tier', 'gold')
+            ->assertJsonPath('data.tier_discount', 4200)
+            ->assertJsonPath('data.total', 37800);
 
-        $this->postJson('/api/orders', [
-            'order_type' => 'preorder', 'payment_method' => 'cash', 'items' => $items,
-            'voucher_id' => $voucherId, 'promo_code' => 'ANY',
-        ])->assertStatus(422);
-
-        $order = $this->placeOrder($this->customer, ['voucher_id' => $voucherId]);
-        $this->assertEquals(37000, (float) $order->total);
-        $this->assertSame('used', UserVoucher::find($voucherId)->status);
-
-        // Voucher cannot be used twice
-        $this->postJson('/api/orders', [
-            'order_type' => 'preorder', 'payment_method' => 'cash', 'items' => $items, 'voucher_id' => $voucherId,
-        ])->assertStatus(422);
-
-        $order = $this->complete($order);
-        $this->assertSame(2, $order->points_earned);
+        $order = $this->placeOrder($this->customer->fresh());
+        $this->assertSame('gold', $order->member_tier);
+        $this->assertEquals(4200, (float) $order->tier_discount);
+        $this->assertEquals(37800, (float) $order->total);
+        // Potongan tier tidak mengubah poin
+        $this->assertSame(2, $this->complete($order)->points_earned);
     }
 
-    public function test_cancelled_order_returns_voucher_and_earns_nothing(): void
+    public function test_tier_discount_not_applied_to_walkin_orders(): void
     {
-        $this->customer->forceFill(['points_balance' => 100])->save();
-        $reward = PointReward::create(['name' => 'Rp10k', 'type' => 'nominal', 'value' => 10000, 'points_cost' => 100, 'min_tier' => 'bronze']);
+        LoyaltySetting::current()->update(['bronze_discount' => 10]);
+
+        $order = $this->placeOrder($this->kasir, [], 'walkin');
+
+        $this->assertNull($order->member_tier);
+        $this->assertEquals(0, (float) $order->tier_discount);
+        $this->assertEquals(42000, (float) $order->total);
+    }
+
+    public function test_tier_discount_and_promo_code_use_the_larger_one(): void
+    {
+        LoyaltySetting::current()->update(['gold_discount' => 10]);
+        $this->customer->forceFill(['lifetime_points' => 200])->save(); // gold
+
+        PromoCode::create([
+            'code' => 'KECIL5',
+            'type' => 'percentage',
+            'value' => 5,
+            'max_usage' => 10,
+            'min_order' => 0,
+            'start_date' => now()->subDay()->toDateString(),
+            'end_date' => now()->addDay()->toDateString(),
+            'is_active' => true,
+        ]);
+        PromoCode::create([
+            'code' => 'BESAR20',
+            'type' => 'percentage',
+            'value' => 20,
+            'max_usage' => 10,
+            'min_order' => 0,
+            'start_date' => now()->subDay()->toDateString(),
+            'end_date' => now()->addDay()->toDateString(),
+            'is_active' => true,
+        ]);
+
+        // Promo 5% (2.100) kalah dari tier 10% (4.200): tier dipakai, promo tidak tercatat
+        $order = $this->placeOrder($this->customer->fresh(), ['promo_code' => 'KECIL5']);
+        $this->assertNull($order->promo_code);
+        $this->assertEquals(4200, (float) $order->tier_discount);
+        $this->assertEquals(0, (int) PromoCode::where('code', 'KECIL5')->value('used_count'));
+
+        // Promo 20% (8.400) menang dari tier 10%: promo dipakai, tier 0
+        $order = $this->placeOrder($this->customer->fresh(), ['promo_code' => 'BESAR20']);
+        $this->assertSame('BESAR20', $order->promo_code);
+        $this->assertEquals(0, (float) $order->tier_discount);
+        $this->assertEquals(33600, (float) $order->total);
+        $this->assertEquals(1, (int) PromoCode::where('code', 'BESAR20')->value('used_count'));
+    }
+
+    public function test_redeem_is_no_longer_available(): void
+    {
         Sanctum::actingAs($this->customer);
-        $voucherId = $this->postJson("/api/loyalty/rewards/{$reward->id}/redeem")->json('data.id');
-
-        $order = $this->placeOrder($this->customer, ['voucher_id' => $voucherId]);
-        $this->deleteJson("/api/orders/{$order->id}")->assertOk();
-
-        $this->assertSame('available', UserVoucher::find($voucherId)->status);
-        $this->assertSame(0, $order->fresh()->points_earned);
+        $this->postJson('/api/loyalty/rewards/1/redeem')->assertStatus(410);
+        $this->getJson('/api/loyalty/rewards')->assertOk()->assertJsonPath('data', []);
+        $this->getJson('/api/loyalty/vouchers')->assertOk()->assertJsonPath('data', []);
     }
 
     public function test_disabled_program_awards_nothing(): void
@@ -212,8 +234,11 @@ class LoyaltyPointsTest extends TestCase
     public function test_admin_sees_pending_points_until_completed(): void
     {
         $admin = User::create([
-            'name' => 'Admin', 'email' => 'admin@test.com', 'password' => 'password',
-            'role' => 'admin', 'is_active' => true,
+            'name' => 'Admin',
+            'email' => 'admin@test.com',
+            'password' => 'password',
+            'role' => 'admin',
+            'is_active' => true,
         ]);
         $order = $this->placeOrder($this->customer);
 
@@ -221,7 +246,7 @@ class LoyaltyPointsTest extends TestCase
             ->get(route('admin.membership.index', ['tab' => 'history']))
             ->assertOk()
             ->assertSee('Menunggu selesai')
-            ->assertSee('#'.$order->id);
+            ->assertSee('#' . $order->id);
 
         $this->complete($order);
 
@@ -239,21 +264,21 @@ class LoyaltyPointsTest extends TestCase
         $this->complete($this->placeOrder($this->customer)); // +2 => silver
 
         Sanctum::actingAs($this->customer->fresh());
-        $this->getJson('/api/loyalty')->assertOk()->assertJsonPath('data.tier', 'silver');
+        $this->getJson('/api/loyalty')
+            ->assertOk()
+            ->assertJsonPath('data.tier', 'silver')
+            ->assertJsonPath('data.points', 2);
         $this->assertDatabaseHas('notifications', ['user_id' => $this->customer->id, 'type' => 'tier_up']);
-
-        // Redeeming spends balance but never lowers the tier
-        $reward = PointReward::create(['name' => 'X', 'type' => 'nominal', 'value' => 1000, 'points_cost' => 2, 'min_tier' => 'bronze']);
-        $this->postJson("/api/loyalty/rewards/{$reward->id}/redeem")->assertCreated();
-        Sanctum::actingAs($this->customer->fresh());
-        $this->getJson('/api/loyalty')->assertJsonPath('data.points_balance', 0)->assertJsonPath('data.tier', 'silver');
     }
 
     public function test_admin_bonus_points_count_toward_tier(): void
     {
         $admin = User::create([
-            'name' => 'Admin', 'email' => 'admin@test.com', 'password' => 'password',
-            'role' => 'admin', 'is_active' => true,
+            'name' => 'Admin',
+            'email' => 'admin@test.com',
+            'password' => 'password',
+            'role' => 'admin',
+            'is_active' => true,
         ]);
 
         $this->actingAs($admin, 'web')
@@ -265,18 +290,53 @@ class LoyaltyPointsTest extends TestCase
         $this->assertSame('silver', $fresh->tier);
         $this->assertDatabaseHas('notifications', ['user_id' => $this->customer->id, 'type' => 'tier_up']);
 
-        // Minus correction only touches the balance
+        // Poin minus ikut mengurangi poin (dan bisa menurunkan tier)
         $this->actingAs($admin, 'web')
-            ->post(route('admin.membership.adjust', $this->customer), ['points' => -10, 'reason' => 'koreksi']);
-        $this->assertSame(60, $this->customer->fresh()->lifetime_points);
-        $this->assertSame(50, $this->customer->fresh()->points_balance);
+            ->post(route('admin.membership.adjust', $this->customer), ['points' => -20, 'reason' => 'koreksi']);
+        $fresh = $this->customer->fresh();
+        $this->assertSame(40, $fresh->lifetime_points);
+        $this->assertSame(40, $fresh->points_balance);
+        $this->assertSame('bronze', $fresh->tier);
+    }
+
+    public function test_admin_can_manage_tier_discounts_and_benefits(): void
+    {
+        $admin = User::create([
+            'name' => 'Admin',
+            'email' => 'admin@test.com',
+            'password' => 'password',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->put(route('admin.membership.tier-discounts.update'), [
+                'bronze_discount' => 0,
+                'silver_discount' => 5,
+                'gold_discount' => 12.5,
+            ])->assertRedirect();
+        $this->assertSame(12.5, LoyaltySetting::current()->discountFor('gold'));
+
+        $this->actingAs($admin, 'web')
+            ->post(route('admin.membership.benefits.store'), ['tier' => 'gold', 'title' => 'Gratis kue ulang tahun'])
+            ->assertRedirect();
+        $this->assertDatabaseHas('tier_benefits', ['tier' => 'gold', 'title' => 'Gratis kue ulang tahun', 'is_active' => true]);
+
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/loyalty')
+            ->assertOk()
+            ->assertJsonPath('data.tiers.2.tier', 'gold')
+            ->assertJsonPath('data.tiers.2.benefits.0.title', 'Gratis kue ulang tahun');
     }
 
     public function test_cancelled_order_drops_pending_points(): void
     {
         $admin = User::create([
-            'name' => 'Admin', 'email' => 'admin@test.com', 'password' => 'password',
-            'role' => 'admin', 'is_active' => true,
+            'name' => 'Admin',
+            'email' => 'admin@test.com',
+            'password' => 'password',
+            'role' => 'admin',
+            'is_active' => true,
         ]);
         $order = $this->placeOrder($this->customer);
         $order->update(['status' => 'cancelled']);

@@ -6,6 +6,7 @@ use App\Models\LoyaltySetting;
 use App\Models\Order;
 use App\Models\PointReward;
 use App\Models\PointTransaction;
+use App\Models\TierBenefit;
 use App\Models\User;
 use App\Models\UserVoucher;
 use Illuminate\Support\Facades\DB;
@@ -63,16 +64,20 @@ class LoyaltyService
 
         return [
             'enabled' => $settings->is_enabled,
-            'points_balance' => $user->points_balance,
+            'points' => $user->lifetime_points,
+            'points_balance' => $user->lifetime_points, // agar app versi lama tetap jalan
             'lifetime_points' => $user->lifetime_points,
             'tier' => $tier,
+            'discount_percent' => $settings->discountFor($tier),
             'next_tier' => $next,
             'next_tier_at' => $next ? $settings->thresholdFor($next) : null,
             'points_to_next_tier' => $next ? max(0, $settings->thresholdFor($next) - $user->lifetime_points) : 0,
             'min_item_price' => $settings->min_item_price,
-            'tiers' => collect(PointReward::TIERS)->map(fn ($t) => [
+            'tiers' => collect(LoyaltySetting::TIERS)->map(fn($t) => [
                 'tier' => $t,
                 'threshold' => $settings->thresholdFor($t),
+                'discount_percent' => $settings->discountFor($t),
+                'benefits' => TierBenefit::where('tier', $t)->where('is_active', true)->orderBy('id')->get(['id', 'title', 'description']),
             ])->all(),
         ];
     }
@@ -160,7 +165,7 @@ class LoyaltyService
             $this->fcm->sendToUser(
                 $user->id,
                 'Naik Level Membership',
-                'Selamat! Kamu sekarang member '.ucfirst($newTier),
+                'Selamat! Kamu sekarang member ' . ucfirst($newTier),
                 ['type' => 'tier_up', 'tier' => $newTier],
                 'tier_up'
             );
@@ -190,7 +195,7 @@ class LoyaltyService
             }
             $tier = $settings->tierFor($user->lifetime_points);
             if (PointReward::tierRank($tier) < PointReward::tierRank($reward->min_tier)) {
-                $this->fail('Reward ini khusus member '.ucfirst($reward->min_tier).' ke atas');
+                $this->fail('Reward ini khusus member ' . ucfirst($reward->min_tier) . ' ke atas');
             }
             if ($user->points_balance < $reward->points_cost) {
                 $this->fail('Poin kamu tidak cukup');
@@ -237,16 +242,13 @@ class LoyaltyService
             if ($points === 0) {
                 $this->fail('Jumlah poin tidak boleh 0', 'points');
             }
-            if ($user->points_balance + $points < 0) {
-                $this->fail('Saldo poin tidak boleh minus (saldo: '.$user->points_balance.')', 'points');
+            if ($user->lifetime_points + $points < 0) {
+                $this->fail('Poin tidak boleh minus (poin: ' . $user->lifetime_points . ')', 'points');
             }
 
             $oldTier = $this->settings()->tierFor($user->lifetime_points);
-            $user->points_balance += $points;
-            // Bonus points count toward tier; corrections (minus) only touch the balance.
-            if ($points > 0) {
-                $user->lifetime_points += $points;
-            }
+            $user->lifetime_points += $points;
+            $user->points_balance = $user->lifetime_points;
             $user->save();
 
             return [$user, PointTransaction::create([
@@ -323,14 +325,14 @@ class LoyaltyService
         return UserVoucher::where('status', 'available')
             ->whereNotNull('expires_at')
             ->where('expires_at', '<', now())
-            ->when($userId, fn ($q) => $q->where('user_id', $userId))
+            ->when($userId, fn($q) => $q->where('user_id', $userId))
             ->update(['status' => 'expired']);
     }
 
     private function generateCode(): string
     {
         do {
-            $code = 'PTS-'.Str::upper(Str::random(8));
+            $code = 'PTS-' . Str::upper(Str::random(8));
         } while (UserVoucher::where('code', $code)->exists());
 
         return $code;

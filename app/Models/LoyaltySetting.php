@@ -6,10 +6,16 @@ use Illuminate\Database\Eloquent\Model;
 
 class LoyaltySetting extends Model
 {
+    public const TIERS = ['bronze', 'silver', 'gold'];
+
     protected $fillable = [
-        'is_enabled', 'min_item_price',
-        'silver_threshold', 'gold_threshold',
-        'voucher_valid_days',
+        'is_enabled',
+        'min_item_price',
+        'silver_threshold',
+        'gold_threshold',
+        'bronze_discount',
+        'silver_discount',
+        'gold_discount',
     ];
 
     protected function casts(): array
@@ -19,7 +25,9 @@ class LoyaltySetting extends Model
             'min_item_price' => 'integer',
             'silver_threshold' => 'integer',
             'gold_threshold' => 'integer',
-            'voucher_valid_days' => 'integer',
+            'bronze_discount' => 'float',
+            'silver_discount' => 'float',
+            'gold_discount' => 'float',
         ];
     }
 
@@ -35,7 +43,7 @@ class LoyaltySetting extends Model
 
     protected static function booted(): void
     {
-        static::saved(fn () => app()->forgetInstance(self::class));
+        static::saved(fn() => app()->forgetInstance(self::class));
     }
 
     public function tierFor(int $lifetimePoints): string
@@ -56,6 +64,15 @@ class LoyaltySetting extends Model
             'gold' => $this->gold_threshold,
             'silver' => $this->silver_threshold,
             default => 0,
+        };
+    }
+
+    public function discountFor(string $tier): float
+    {
+        return (float) match ($tier) {
+            'gold' => $this->gold_discount,
+            'silver' => $this->silver_discount,
+            default => $this->bronze_discount,
         };
     }
 }

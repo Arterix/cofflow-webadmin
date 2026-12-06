@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\LoyaltySetting;
 use App\Models\Order;
 use App\Models\PointTransaction;
+use App\Models\TierBenefit;
 use App\Models\User;
 use App\Services\LoyaltyService;
 use Illuminate\Http\RedirectResponse;
@@ -22,10 +23,10 @@ class MembershipController extends Controller
         $tab = $request->query('tab', 'members');
 
         $members = User::where('role', 'customer')
-            ->when($request->query('q'), fn ($q, $term) => $q->where(fn ($w) => $w
+            ->when($request->query('q'), fn($q, $term) => $q->where(fn($w) => $w
                 ->where('name', 'like', "%{$term}%")
                 ->orWhere('email', 'like', "%{$term}%")))
-            ->withSum(['orders as pending_points' => fn ($q) => $this->pendingScope($q)], 'points_base')
+            ->withSum(['orders as pending_points' => fn($q) => $this->pendingScope($q)], 'points_base')
             ->orderByDesc('lifetime_points')
             ->orderBy('name')
             ->get();
@@ -45,12 +46,12 @@ class MembershipController extends Controller
         $stats = [
             'members' => $members->count(),
             'pending' => (int) $this->pendingScope(Order::query())->sum('points_base'),
-            'outstanding' => (int) User::where('role', 'customer')->sum('points_balance'),
             'earned' => (int) PointTransaction::where('type', 'earn')->sum('points'),
-            'redeemed' => (int) -PointTransaction::where('type', 'redeem')->sum('points'),
         ];
 
-        return view('admin.membership.index', compact('settings', 'tab', 'members', 'transactions', 'pendingOrders', 'stats'));
+        $benefits = TierBenefit::orderBy('id')->get();
+
+        return view('admin.membership.index', compact('settings', 'tab', 'members', 'transactions', 'pendingOrders', 'stats', 'benefits'));
     }
 
     private function pendingScope($query)
@@ -68,13 +69,62 @@ class MembershipController extends Controller
             'min_item_price' => ['required', 'integer', 'min:0', 'max:100000000'],
             'silver_threshold' => ['required', 'integer', 'min:1'],
             'gold_threshold' => ['required', 'integer', 'gt:silver_threshold'],
-            'voucher_valid_days' => ['required', 'integer', 'min:0', 'max:3650'],
         ]);
         $data['is_enabled'] = $request->boolean('is_enabled');
 
         LoyaltySetting::current()->update($data);
 
         return redirect()->route('admin.membership.index', ['tab' => 'settings'])->with('status', 'Pengaturan poin disimpan');
+    }
+
+    public function updateTierDiscounts(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'bronze_discount' => ['required', 'numeric', 'min:0', 'max:100'],
+            'silver_discount' => ['required', 'numeric', 'min:0', 'max:100'],
+            'gold_discount' => ['required', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        LoyaltySetting::current()->update($data);
+
+        return redirect()->route('admin.membership.index', ['tab' => 'reward'])->with('status', 'Potongan tier disimpan');
+    }
+
+    public function storeBenefit(Request $request): RedirectResponse
+    {
+        TierBenefit::create($this->validateBenefit($request) + ['is_active' => true]);
+
+        return redirect()->route('admin.membership.index', ['tab' => 'benefit'])->with('status', 'Benefit ditambahkan');
+    }
+
+    public function updateBenefit(Request $request, TierBenefit $benefit): RedirectResponse
+    {
+        $benefit->update($this->validateBenefit($request));
+
+        return redirect()->route('admin.membership.index', ['tab' => 'benefit'])->with('status', 'Benefit diperbarui');
+    }
+
+    public function toggleBenefit(TierBenefit $benefit): RedirectResponse
+    {
+        $benefit->update(['is_active' => ! $benefit->is_active]);
+
+        return back()->with('status', $benefit->is_active ? 'Benefit diaktifkan' : 'Benefit dinonaktifkan');
+    }
+
+    public function destroyBenefit(TierBenefit $benefit): RedirectResponse
+    {
+        $benefit->delete();
+
+        return back()->with('status', 'Benefit dihapus');
+    }
+
+    private function validateBenefit(Request $request): array
+    {
+        return $request->validate([
+            'tier' => ['required', 'in:' . implode(',', LoyaltySetting::TIERS)],
+            'title' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string', 'max:500'],
+        ]);
     }
 
     public function adjust(Request $request, User $user): RedirectResponse
@@ -86,7 +136,7 @@ class MembershipController extends Controller
             'reason' => ['required', 'string', 'max:200'],
         ]);
 
-        $this->loyalty->adjust($user, (int) $data['points'], 'Penyesuaian admin: '.$data['reason'], $request->user());
+        $this->loyalty->adjust($user, (int) $data['points'], 'Penyesuaian admin: ' . $data['reason'], $request->user());
 
         return back()->with('status', "Poin {$user->name} disesuaikan");
     }
