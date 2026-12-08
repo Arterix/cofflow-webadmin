@@ -13,14 +13,15 @@ Stack: **Laravel 13**, **PHP 8.4**, **Tailwind CSS v4**, **Vite**, **PostgreSQL/
 ## Fitur Utama
 
 -   **Autentikasi role-based** — login admin via web session (Sanctum untuk mobile API).
+-   **Navigasi sidebar bertingkat** — grup menu (Utama, Katalog & Stok, Pelanggan & Penjualan, Sistem) bisa dibuka-tutup. Diskon dan Membership punya dropdown submenu sendiri, jadi tidak ada lagi barisan tab di halamannya. Grup dan dropdown yang berisi halaman aktif terbuka otomatis.
 -   **Dashboard analitik** — kartu ringkasan hari ini, chart penjualan 7 hari, top 5 menu 30 hari, **panel statistik per-candle** (klik bar di chart → drill down statistik harian).
 -   **Manajemen Menu** — CRUD menu, upload foto via `ImageUploadService` (Supabase Storage dengan automatic local fallback), kategori, status aktif/nonaktif, editor **BOM** (Bill of Materials).
 -   **Manajemen Condiment & Condiment BOM** — grup add-on (single/multi select) dengan **drag-to-reorder** opsi. Opsi condiment dapat memiliki resep bahan baku sendiri (**Condiment BOM**, misal: opsi _Large_ menambah potongan 50ml susu).
 -   **Manajemen Stok & Audit Trail** — bahan baku, restock, highlight kritis (`current_stock < minimum_stock`). Setiap perubahan tercatat di tabel `stock_adjustments` (`type`: `manual`, `restock`, `order_deduct`, `order_restore`, `opname`) dengan delta dan user yang bertanggung jawab.
 -   **Stock Restoration Guard** — pelacakan `stock_restored_at` pada pesanan untuk menjamin stok hanya dikembalikan tepat satu kali saat pesanan dibatalkan.
 -   **Opname Stok** — kasir/admin catat stok fisik end-of-shift, admin review & approve untuk menyesuaikan `current_stock`. Variance tracking + reason code.
--   **Diskon** — 3 jenis: per-produk, kode promo, dan event discount (multi-menu). Potongan khusus member per tier diatur di halaman Membership.
--   **Membership & Poin** — member customer mendapat poin dari pesanan aplikasi customer (lihat [Program Poin Member](#program-poin-member)). Poin hanya menjadi indikator naik tier, tidak ditukar. Halaman _Membership_ punya 5 tab: Member, Riwayat Poin, Pengaturan Poin, Reward Poin (potongan % per tier), dan Benefit (keuntungan tiap tier).
+-   **Diskon** — 3 jenis: per-produk, kode promo, dan event discount (multi-menu), masing-masing diakses lewat dropdown **Diskon** di sidebar. Potongan khusus member per tier diatur di halaman Membership.
+-   **Membership & Poin** — member customer mendapat poin dari pesanan aplikasi customer (lihat [Program Poin Member](#program-poin-member)). Poin hanya menjadi indikator naik tier, tidak ditukar. Dropdown **Membership** di sidebar berisi 5 submenu: Member, Riwayat Poin, Pengaturan Poin, Reward Poin (potongan % per tier), dan Benefit (keuntungan tiap tier).
 -   **Order Monitor** — daftar order read-only dengan filter status/tipe/tanggal. Tampilan terurut per hari secara kronologis (`DATE(created_at) ASC, queue_number ASC`) dengan format nomor antrean 3 digit (`#001`, `#002`, dst.) yang mereset setiap pergantian hari.
 -   **Pegawai** — kelola akun kasir/admin, aktif/nonaktif.
 -   **Laporan** — laporan rentang tanggal: total order, revenue, per metode bayar, top 10 menu.
@@ -94,14 +95,27 @@ Warna dan icon **mengikuti `cofflow-employee`** (acuan tema ketiga app). Brand t
 
 Komponen reusable:
 
--   **`.btn-action`** + variants (`.btn-add` / `.btn-edit` / `.btn-delete` / `.btn-info`) — konsistensi tombol aksi.
+-   **`.btn-action`** + variants (`.btn-add` / `.btn-edit` / `.btn-delete` / `.btn-info`) — konsistensi tombol aksi. Ukurannya ringkas untuk tabel desktop (tinggi minimal `2rem`, font `0.75rem`), dan otomatis naik ke `2.5rem` di layar ≤ 640px supaya tetap nyaman disentuh di HP.
+-   **`.btn-action-lg`** — tombol form utama (Simpan, Cari, Tambah), sedikit lebih besar dari tombol tabel (tinggi minimal `2.375rem`, font `0.8125rem`).
+-   **`.table-actions`** — wadah tombol aksi di kolom tabel (grid 2 kolom, lebar seragam lewat variabel `--table-action-width`).
 -   **`.status-pill`** + variants (`.is-success` / `.is-danger` / `.is-warning` / `.is-info` / `.is-muted` / `.is-strong`) — badge status seragam di seluruh halaman.
+-   **Sidebar** ([resources/views/admin/partials/sidebar.blade.php](resources/views/admin/partials/sidebar.blade.php)) — semua menu didefinisikan di array `$navItems`. Setiap item punya `section` (grup), dan item yang berisi `children` + `default_tab` otomatis dirender sebagai dropdown yang submenunya menuju `?tab=<key>`. Dropdown memakai elemen `<details>` tanpa JavaScript. Class `.nav-section` dipakai untuk grup dan `.nav-group` untuk dropdown menu. Judul grup, menu, dan submenu memakai ukuran teks yang sama (`text-sm`).
 -   **`<x-icon>`** ([resources/views/components/icon.blade.php](resources/views/components/icon.blade.php)) — icon **Material Icons (outlined)**, set yang sama dengan `Icons.*` di Flutter. Tanpa dependency tambahan.
     ```blade
     <x-icon name="dashboard" class="h-5 w-5" />
     <x-icon :name="$item['icon']" class="h-5 w-5 shrink-0" />
     ```
     Tambah icon baru: ambil isi `<svg>` dari `https://unpkg.com/@material-design-icons/svg/outlined/<nama>.svg`, lalu tambahkan ke array `$paths` dengan key = nama icon Flutter (mis. `receipt_long`).
+
+Menambah dropdown baru di sidebar cukup dengan menambahkan `default_tab` dan `children` pada item di `$navItems`, misalnya:
+
+```php
+['section' => 'Sistem', 'route' => 'admin.report.index', 'match' => 'admin.report.*', 'label' => 'Laporan', 'icon' => 'assessment',
+    'default_tab' => 'sales',
+    'children' => ['sales' => 'Penjualan', 'stock' => 'Stok']],
+```
+
+Halaman tujuannya cukup membaca `$request->query('tab', '<default>')` di controller.
 
 Typography: **Poppins** untuk display/heading, **Roboto** untuk body.
 
@@ -173,19 +187,20 @@ Detail lain (emulator Android, device fisik) ada di README `cofflow-employee`.
 
 ### Troubleshooting
 
-| Gejala                                                                        | Penyebab                                       | Solusi                                                                                                                    |
-| ----------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`       | PHP lokal lebih lama (mis. XAMPP 8.2)          | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
-| `'php' is not recognized`                                                     | PHP tidak ada di PATH                          | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
-| `Class "...ServiceProvider" not found`                                        | `vendor/` tidak sinkron dengan `composer.lock` | `composer install`, lalu `php artisan package:discover`                                                                   |
-| `Vite manifest not found`                                                     | Asset belum di-build                           | `npm run build`                                                                                                           |
-| Halaman tampil tanpa style setelah ganti CSS                                  | Cache view/asset lama                          | `npm run build` lalu `php artisan view:clear`                                                                             |
-| Gambar menu tidak muncul                                                      | Belum ada symlink storage                      | `php artisan storage:link`                                                                                                |
-| Employee app: `Connection refused` / CORS                                     | Server webadmin belum jalan atau beda port     | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
-| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)               | PHP 8.2 (mis. XAMPP) crash di request ini      | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
-| Jam pesanan selisih 7 jam                                                     | Timezone belum diset                           | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
-| `no such column: min_item_price` / tabel poin tidak ada                       | Migration baru belum dijalankan                | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
-| Setelah update, poin lama tidak sama dengan tier / potongan tier tidak muncul | Migration revisi membership belum dijalankan   | `php artisan migrate` (otomatis menyamakan poin dengan total poin), lalu `php artisan db:seed --class=LoyaltySeeder`      |
+| Gejala                                                                        | Penyebab                                                  | Solusi                                                                                                                    |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`       | PHP lokal lebih lama (mis. XAMPP 8.2)                     | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
+| `'php' is not recognized`                                                     | PHP tidak ada di PATH                                     | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
+| `Class "...ServiceProvider" not found`                                        | `vendor/` tidak sinkron dengan `composer.lock`            | `composer install`, lalu `php artisan package:discover`                                                                   |
+| `Vite manifest not found`                                                     | Asset belum di-build                                      | `npm run build`                                                                                                           |
+| Halaman tampil tanpa style setelah ganti CSS                                  | Cache view/asset lama                                     | `npm run build` lalu `php artisan view:clear`                                                                             |
+| Ukuran tombol / panah dropdown sidebar tidak berubah setelah edit `app.css`   | CSS belum di-build ulang, atau browser memakai cache lama | `npm run build`, lalu refresh dengan Ctrl+F5. Kalau ada file `public/hot` tapi `npm run dev` tidak jalan, hapus file itu  |
+| Gambar menu tidak muncul                                                      | Belum ada symlink storage                                 | `php artisan storage:link`                                                                                                |
+| Employee app: `Connection refused` / CORS                                     | Server webadmin belum jalan atau beda port                | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
+| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)               | PHP 8.2 (mis. XAMPP) crash di request ini                 | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
+| Jam pesanan selisih 7 jam                                                     | Timezone belum diset                                      | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
+| `no such column: min_item_price` / tabel poin tidak ada                       | Migration baru belum dijalankan                           | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
+| Setelah update, poin lama tidak sama dengan tier / potongan tier tidak muncul | Migration revisi membership belum dijalankan              | `php artisan migrate` (otomatis menyamakan poin dengan total poin), lalu `php artisan db:seed --class=LoyaltySeeder`      |
 
 ### Login Seeded
 
@@ -273,8 +288,10 @@ database/
     ├── DummyDataSeeder.php           # Order + diskon + opname dummy
     └── LoyaltySeeder.php             # Pengaturan poin, potongan tier, benefit contoh
 resources/
-├── css/app.css                       # Tailwind v4 @theme + button/status classes
+├── css/app.css                       # Tailwind v4 @theme + button/status classes + dropdown sidebar
 └── views/admin/                      # Blade templates per resource
+    ├── layouts/app.blade.php         # Layout utama admin
+    └── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems)
 routes/
 ├── api.php                           # REST API (mobile) — 4 tier auth
 └── web.php                           # Admin dashboard (web)
@@ -322,6 +339,7 @@ tests/
 -   **Discount tidak stack** — saat banyak diskon eligible per item, hanya nilai terbesar yang dipakai.
 -   **Status transitions** divalidasi di `StaffOrderController` API:
     `pending → processing → ready → completed`, `pending|processing → cancelled` (restore stok).
+-   **Halaman bertab (Diskon, Membership)** tetap memakai query `?tab=` di controller (`DiscountController`, `MembershipController`). Navigasi antar-tab sekarang hanya lewat dropdown sidebar, tidak ada barisan tab di dalam halaman.
 
 ---
 
@@ -376,7 +394,8 @@ php artisan route:list --name=admin   # Filter admin routes
 php artisan tinker                    # REPL untuk eksplorasi model
 php artisan config:cache              # Cache config untuk production
 php artisan config:clear              # Clear config cache
-npm run build                         # Build production assets
+php artisan view:clear                # Hapus cache Blade setelah edit view
+npm run build                         # Build production assets (wajib setelah edit app.css)
 npm run dev                           # Vite dev (hot reload)
 php artisan test                      # Jalankan semua test
 php artisan test --testsuite=Unit     # Unit test saja
@@ -618,7 +637,7 @@ Jangan paste private key / secret di chat, log, atau commit message. Rotate kala
 
 Poin hanya satu angka dan fungsinya menentukan **tier**. Poin tidak ditukar dengan apa pun. Keuntungan member berupa **potongan harga persen per tier** dan **benefit** yang diatur admin.
 
-Aturan perolehan (diubah di **Membership → Pengaturan Poin**):
+Aturan perolehan (diubah di **Membership → Pengaturan Poin** pada sidebar):
 
 -   Hanya pesanan **preorder dari aplikasi customer** yang dapat poin. Walk-in di kasir tidak.
 -   **1 poin per produk** yang harga menunya ≥ **Rp 10.000** (`min_item_price`). Produk di bawah itu 0 poin.
@@ -631,7 +650,7 @@ Tier:
 -   Tier dihitung dari total poin: Bronze 0, Silver 50, Gold 150 (ambang bisa diubah di Pengaturan Poin).
 -   Penyesuaian manual admin (plus atau minus, wajib beserta alasan) mengubah poin dan ikut memengaruhi tier. Poin minus bisa menurunkan tier, dan poin tidak turun di bawah 0.
 
-Potongan per tier (**Membership → Reward Poin**):
+Potongan per tier (**Membership → Reward Poin** pada sidebar):
 
 -   Admin mengisi persen potongan untuk Bronze, Silver, dan Gold. Isi 0 kalau tier tidak mendapat potongan. Default seeder: 0%, 5%, 10%.
 -   Berlaku hanya untuk pesanan preorder customer ketika program poin aktif.
@@ -639,7 +658,7 @@ Potongan per tier (**Membership → Reward Poin**):
 -   **Tidak digabung** dengan kode promo: sistem memakai potongan yang lebih besar. Jika potongan tier yang menang, kode promo tidak disimpan di pesanan dan `used_count` promo tidak bertambah.
 -   Hasilnya disimpan di kolom `member_tier` dan `tier_discount` pada pesanan dan tampil di detail order admin.
 
-Benefit tier (**Membership → Benefit**):
+Benefit tier (**Membership → Benefit** pada sidebar):
 
 -   Teks keuntungan per tier selain potongan harga, misalnya "Gratis kue saat ulang tahun" untuk Gold. Admin bisa tambah, ubah, nonaktifkan, dan hapus.
 -   Benefit tampil di aplikasi customer lewat `GET /loyalty`. Pemberiannya dilakukan manual oleh staf.
