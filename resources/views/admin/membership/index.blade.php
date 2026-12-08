@@ -39,15 +39,6 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
         @endforeach
     </div>
 
-    <div class="flex gap-2 border-b border-primary-100 overflow-x-auto -mx-1 px-1">
-        @foreach (['members' => 'Member', 'history' => 'Riwayat Poin', 'settings' => 'Pengaturan Poin', 'reward' => 'Reward Poin', 'benefit' => 'Benefit'] as $k => $label)
-        <a href="{{ route('admin.membership.index', ['tab' => $k]) }}"
-            class="px-4 py-2 text-sm font-medium border-b-2 -mb-px whitespace-nowrap {{ $tab === $k ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-primary' }}">
-            {{ $label }}
-        </a>
-        @endforeach
-    </div>
-
     {{-- ============ MEMBERS ============ --}}
     @if ($tab === 'members')
     <form method="GET" class="flex gap-2 max-w-md">

@@ -72,6 +72,16 @@
     font-weight: 600;
 }
 
+/* Dropdown sidebar (grup section + Diskon, Membership) */
+.nav-section > summary::-webkit-details-marker,
+.nav-group > summary::-webkit-details-marker {
+    display: none;
+}
+.nav-section[open] > summary .nav-chevron,
+.nav-group[open] > summary .nav-chevron {
+    transform: rotate(180deg);
+}
+
 /* ─────────── Action buttons (shared across admin pages) ───────────
    Roles: add = gold, edit/update = deep pine, delete = red, info = slate.
    Add `.btn-action-lg` for form-level (Tambah/Simpan) sizing.            */

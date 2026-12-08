@@ -18,15 +18,6 @@ return ['Aktif', 'is-success'];
 
 @section('content')
 <div class="space-y-5">
-    <div class="flex gap-2 border-b border-primary-100 overflow-x-auto -mx-1 px-1">
-        @foreach (['product' => 'Diskon Produk', 'promo' => 'Kode Promo', 'event' => 'Event Diskon'] as $k => $label)
-        <a href="{{ route('admin.discounts.index', ['tab' => $k]) }}"
-            class="px-4 py-2 text-sm font-medium border-b-2 -mb-px whitespace-nowrap {{ $tab === $k ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-primary' }}">
-            {{ $label }}
-        </a>
-        @endforeach
-    </div>
-
     {{-- ============ PRODUCT ============ --}}
     @if ($tab === 'product')
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
