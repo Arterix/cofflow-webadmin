@@ -71,17 +71,19 @@ class OrderController extends Controller
     {
         $data = $request->validate([
             'promo_code' => ['nullable', 'string', 'max:50'],
+            'order_type' => ['nullable', 'in:preorder,walkin'],
             ...$this->itemRules(),
         ]);
 
         $user = $request->user();
         $this->validateItemCondiments($data['items']);
 
-        $tier = $this->memberTier($user, 'preorder');
+        $tier = $this->loyaltyService->tierForOrder($user, $data['order_type'] ?? 'preorder');
+
         $calc = $this->discountService->calculateOrderTotal(
             $data['items'],
             $data['promo_code'] ?? null,
-            $tier ? $this->loyaltyService->settings()->discountFor($tier) : 0
+            (float) ($tier?->discount_percent ?? 0)
         );
 
         $estimatedPoints = $user->isCustomer()
@@ -92,8 +94,10 @@ class OrderController extends Controller
             'subtotal' => $calc['subtotal'],
             'item_discount' => $calc['item_discount'],
             'promo_discount' => $calc['promo_discount'],
-            'member_tier' => $tier,
+            'member_tier' => $tier?->name,
+            'tier_discount_percent' => (float) ($tier?->discount_percent ?? 0),
             'tier_discount' => $calc['tier_discount'],
+            'promo_applied' => $calc['promo']?->code,
             'discount_amount' => $calc['discount_amount'],
             'total' => $calc['total'],
             'estimated_points' => $estimatedPoints,
@@ -110,16 +114,6 @@ class OrderController extends Controller
             'items.*.condiment_option_ids.*' => ['integer', 'exists:condiment_options,id'],
             'items.*.notes' => ['nullable', 'string'],
         ];
-    }
-
-    /** Tier untuk potongan member: hanya pesanan aplikasi oleh customer saat program poin aktif. */
-    private function memberTier(\App\Models\User $user, string $orderType): ?string
-    {
-        if ($orderType !== 'preorder' || ! $user->isCustomer() || ! $this->loyaltyService->settings()->is_enabled) {
-            return null;
-        }
-
-        return $user->tier;
     }
 
     public function store(Request $request): JsonResponse
@@ -147,13 +141,15 @@ class OrderController extends Controller
         $this->validateItemCondiments($data['items']);
 
         $user = $request->user();
-        $tier = $this->memberTier($user, $data['order_type']);
+
+        // Potongan tier member: hanya pesanan aplikasi customer saat program poin aktif.
+        $tier = $this->loyaltyService->tierForOrder($user, $data['order_type']);
 
         // 2. Calculate total (outside transaction — read-only, no locking needed)
         $calc = $this->discountService->calculateOrderTotal(
             $data['items'],
             $data['promo_code'] ?? null,
-            $tier ? $this->loyaltyService->settings()->discountFor($tier) : 0
+            (float) ($tier?->discount_percent ?? 0)
         );
 
         $pointsBase = $data['order_type'] === 'preorder' && $user->isCustomer()
@@ -183,7 +179,7 @@ class OrderController extends Controller
                 'subtotal' => $calc['subtotal'],
                 'discount_amount' => $calc['discount_amount'],
                 'total' => $calc['total'],
-                'member_tier' => $tier,
+                'member_tier' => $tier?->name,
                 'tier_discount' => $calc['tier_discount'],
                 'points_base' => $pointsBase,
                 'notes' => $data['notes'] ?? null,

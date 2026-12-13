@@ -3,35 +3,38 @@
 namespace Database\Seeders;
 
 use App\Models\LoyaltySetting;
+use App\Models\MembershipTier;
 use App\Models\TierBenefit;
 use Illuminate\Database\Seeder;
 
 /**
- * Default loyalty settings + sample tier benefits. Only touches loyalty tables; safe to re-run.
+ * Pengaturan poin default + contoh tier dan benefit. Hanya menyentuh tabel loyalty; aman dijalankan ulang.
  */
 class LoyaltySeeder extends Seeder
 {
     public function run(): void
     {
-        $settings = LoyaltySetting::current();
+        LoyaltySetting::current();
 
-        // Isi potongan default hanya jika admin belum pernah mengaturnya (semua masih 0),
-        // supaya seeding ulang tidak menimpa pengaturan yang sudah diubah.
-        if (
-            (float) $settings->bronze_discount === 0.0
-            && (float) $settings->silver_discount === 0.0
-            && (float) $settings->gold_discount === 0.0
-        ) {
-            $settings->update(['bronze_discount' => 0, 'silver_discount' => 5, 'gold_discount' => 10]);
+        // Contoh tier hanya dibuat kalau admin belum membuat tier sama sekali.
+        if (MembershipTier::count() === 0) {
+            MembershipTier::create(['name' => 'Silver', 'min_points' => 50, 'discount_percent' => 5]);
+            MembershipTier::create(['name' => 'Gold', 'min_points' => 150, 'discount_percent' => 10]);
         }
 
         $benefits = [
-            ['tier' => 'silver', 'title' => 'Prioritas antrean saat ramai', 'description' => null],
-            ['tier' => 'gold', 'title' => 'Gratis kue saat ulang tahun', 'description' => 'Tunjukkan profil di aplikasi ke kasir pada hari ulang tahun'],
+            'Silver' => ['Prioritas antrean saat ramai', 'Pesanan didahulukan saat antrean panjang'],
+            'Gold' => ['Gratis kue saat ulang tahun', 'Tunjukkan aplikasi ke kasir di hari ulang tahun'],
         ];
 
-        foreach ($benefits as $b) {
-            TierBenefit::firstOrCreate(['tier' => $b['tier'], 'title' => $b['title']], $b + ['is_active' => true]);
+        foreach ($benefits as $tierName => [$title, $description]) {
+            $tier = MembershipTier::where('name', $tierName)->first();
+            if ($tier) {
+                TierBenefit::firstOrCreate(
+                    ['membership_tier_id' => $tier->id, 'title' => $title],
+                    ['description' => $description, 'is_active' => true]
+                );
+            }
         }
     }
 }

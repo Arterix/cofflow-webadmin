@@ -85,6 +85,9 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('/membership', [MembershipController::class, 'index'])->name('membership.index');
     Route::put('/membership/settings', [MembershipController::class, 'updateSettings'])->name('membership.settings.update');
     Route::post('/membership/members/{user}/adjust', [MembershipController::class, 'adjust'])->name('membership.adjust');
+    Route::post('/membership/tiers', [MembershipController::class, 'storeTier'])->name('membership.tiers.store');
+    Route::put('/membership/tiers/{tier}', [MembershipController::class, 'updateTier'])->name('membership.tiers.update');
+    Route::delete('/membership/tiers/{tier}', [MembershipController::class, 'destroyTier'])->name('membership.tiers.destroy');
     Route::put('/membership/tier-discounts', [MembershipController::class, 'updateTierDiscounts'])->name('membership.tier-discounts.update');
     Route::post('/membership/benefits', [MembershipController::class, 'storeBenefit'])->name('membership.benefits.store');
     Route::put('/membership/benefits/{benefit}', [MembershipController::class, 'updateBenefit'])->name('membership.benefits.update');

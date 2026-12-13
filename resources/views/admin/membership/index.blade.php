@@ -6,13 +6,18 @@
 
 @php
 $input = 'w-full rounded-lg border border-primary-100 px-3 py-2 text-sm';
-$tierPill = ['bronze' => 'is-warning', 'silver' => 'is-muted', 'gold' => 'is-strong'];
+$noTier = $settings->noTierLabel();
 $cards = [
 ['label' => 'Total Member', 'value' => number_format($stats['members'], 0, ',', '.'), 'icon' => 'groups'],
 ['label' => 'Poin Tertunda', 'value' => number_format($stats['pending'], 0, ',', '.'), 'icon' => 'schedule'],
 ['label' => 'Poin Diberikan', 'value' => number_format($stats['earned'], 0, ',', '.'), 'icon' => 'flash_on'],
 ];
-$typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'is-warning'], 'adjust' => ['Penyesuaian', 'is-muted']];
+$typeLabel = [
+'earn' => ['Dapat', 'is-success'],
+'redeem' => ['Tukar (lama)', 'is-warning'],
+'adjust' => ['Penyesuaian', 'is-muted'],
+'reset' => ['Reset tahunan', 'is-info'],
+];
 @endphp
 
 @section('content')
@@ -22,6 +27,12 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
         Program poin sedang <b>nonaktif</b>. Customer tidak mendapat poin dan potongan tier.
     </div>
     @endunless
+
+    @if ($errors->any())
+    <div class="rounded-xl border border-alert bg-alert-50 px-4 py-3 text-sm text-alert">
+        {{ $errors->first() }}
+    </div>
+    @endif
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         @foreach ($cards as $c)
@@ -62,12 +73,13 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
                 </thead>
                 <tbody class="divide-y divide-primary-100">
                     @forelse ($members as $m)
+                    @php $mTier = $settings->tierFor((int) $m->lifetime_points); @endphp
                     <tr>
                         <td class="px-4 py-3">
                             <div class="font-medium text-primary">{{ $m->name }}</div>
                             <div class="text-xs text-gray-500">{{ $m->email }}</div>
                         </td>
-                        <td class="px-4 py-3 text-center"><span class="status-pill {{ $tierPill[$m->tier] ?? '' }} capitalize">{{ $m->tier }}</span></td>
+                        <td class="px-4 py-3 text-center"><span class="status-pill {{ $mTier ? 'is-strong' : 'is-muted' }}">{{ $mTier?->name ?? $noTier }}</span></td>
                         <td class="px-4 py-3 text-right font-semibold">{{ number_format($m->lifetime_points, 0, ',', '.') }}</td>
                         <td class="px-4 py-3 text-right text-gray-500">{{ (int) $m->pending_points > 0 ? '+'.number_format((int) $m->pending_points, 0, ',', '.') : '-' }}</td>
                         <td class="px-4 py-3 text-xs text-gray-500">{{ $m->created_at?->format('d/m/Y') }}</td>
@@ -76,7 +88,7 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
                                 <summary class="btn-action btn-edit cursor-pointer list-none">Sesuaikan Poin</summary>
                                 <form method="POST" action="{{ route('admin.membership.adjust', $m) }}" class="absolute left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-primary-100 rounded-lg p-3 w-64 space-y-2 shadow-lg">
                                     @csrf
-                                    <input name="points" type="number" required placeholder="+50 atau -20" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
+                                    <input name="points" type="number" step="1" required placeholder="+50 atau -20" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
                                     <input name="reason" required maxlength="200" placeholder="Alasan (wajib)" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
                                     <p class="text-[11px] text-gray-500">Poin minus mengurangi poin dan bisa menurunkan tier.</p>
                                     <button class="btn-action btn-edit btn-action-block">Simpan</button>
@@ -99,7 +111,7 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
     <div class="bg-white rounded-2xl border border-primary-100 shadow-sm overflow-hidden">
         <div class="px-4 py-3 border-b border-primary-100">
             <h3 class="font-display font-semibold text-primary">Poin Tertunda</h3>
-            <p class="text-xs text-gray-500">Pesanan dari aplikasi yang belum selesai. Poin masuk saldo saat status <b>selesai</b>, batal otomatis jika pesanan dibatalkan.</p>
+            <p class="text-xs text-gray-500">Pesanan dari aplikasi yang belum selesai. Poin masuk saat status <b>selesai</b>, batal otomatis jika pesanan dibatalkan.</p>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-sm min-w-[640px]">
@@ -144,7 +156,7 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
                         <th class="text-center px-4 py-3">Jenis</th>
                         <th class="text-left px-4 py-3">Keterangan</th>
                         <th class="text-right px-4 py-3">Poin</th>
-                        <th class="text-right px-4 py-3">Saldo</th>
+                        <th class="text-right px-4 py-3">Total Poin</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-primary-100">
@@ -174,6 +186,82 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
         </div>
     </div>
 
+    {{-- ============ TIER ============ --}}
+    @elseif ($tab === 'tiers')
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-primary-100 shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm min-w-[560px]">
+                    <thead class="bg-primary-50 text-xs uppercase text-primary">
+                        <tr>
+                            <th class="text-left px-4 py-3">Tier</th>
+                            <th class="text-right px-4 py-3">Minimal Poin</th>
+                            <th class="text-right px-4 py-3">Member</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-primary-100">
+                        <tr class="bg-secondary-light">
+                            <td class="px-4 py-3"><span class="status-pill is-muted">{{ $noTier }}</span></td>
+                            <td class="px-4 py-3 text-right text-gray-500">
+                                {{ $tiers->isEmpty() ? 'Semua member' : '< '.number_format($tiers->first()->min_points, 0, ',', '.') }}
+                            </td>
+                            <td class="px-4 py-3 text-right">{{ $tierCounts->get(0, 0) }}</td>
+                            <td class="px-4 py-3 text-right text-xs text-gray-400">Otomatis</td>
+                        </tr>
+                        @foreach ($tiers as $t)
+                        <tr>
+                            <td class="px-4 py-3"><span class="status-pill is-strong">{{ $t->name }}</span></td>
+                            <td class="px-4 py-3 text-right font-semibold">≥ {{ number_format($t->min_points, 0, ',', '.') }}</td>
+                            <td class="px-4 py-3 text-right">{{ $tierCounts->get($t->id, 0) }}</td>
+                            <td class="px-4 py-3 text-right">
+                                <div class="table-actions">
+                                    <details class="js-popover relative">
+                                        <summary class="btn-action btn-edit cursor-pointer list-none">Edit</summary>
+                                        <form method="POST" action="{{ route('admin.membership.tiers.update', $t) }}" class="absolute right-0 mt-1 z-10 bg-white border border-primary-100 rounded-lg p-3 w-64 space-y-2 shadow-lg text-left">
+                                            @csrf @method('PUT')
+                                            @include('admin.membership.partials.tier-fields', ['tier' => $t])
+                                            <button class="btn-action btn-edit btn-action-block">Simpan</button>
+                                        </form>
+                                    </details>
+                                    <form method="POST" action="{{ route('admin.membership.tiers.destroy', $t) }}" onsubmit="return confirm('Hapus tier {{ $t->name }}? Benefit tier ini ikut terhapus.')">
+                                        @csrf @method('DELETE')
+                                        <button class="btn-action btn-delete">Hapus</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            @if ($tiers->isEmpty())
+            <p class="px-4 py-4 text-sm text-gray-500 border-t border-primary-100">Belum ada tier. Semua member berstatus {{ $noTier }}.</p>
+            @endif
+        </div>
+
+        <div class="space-y-5">
+            <div class="bg-white rounded-2xl border border-primary-100 p-5 shadow-sm">
+                <h3 class="font-display font-semibold text-primary mb-3">Tambah Tier</h3>
+                <form method="POST" action="{{ route('admin.membership.tiers.store') }}" class="space-y-3">
+                    @csrf
+                    @include('admin.membership.partials.tier-fields', ['tier' => null])
+                    <button class="btn-action btn-add btn-action-lg btn-action-block">Simpan</button>
+                </form>
+            </div>
+
+            <div class="bg-primary-50 rounded-2xl border border-primary-100 p-5 text-sm text-gray-700 space-y-2">
+                <h3 class="font-display font-semibold text-primary">Cara tier ditentukan</h3>
+                <ol class="list-decimal pl-4 space-y-1.5">
+                    <li>Member masuk tier dengan minimal poin <b>tertinggi</b> yang sudah dicapai.</li>
+                    <li>Poin di bawah tier terendah = <b>{{ $noTier }}</b> (label bisa diubah di Pengaturan Poin).</li>
+                    <li>Minimal poin berupa angka bulat ≥ 0 dan tidak boleh sama antar tier.</li>
+                    <li>Potongan harga tiap tier diatur di <b>Reward Poin</b>, benefit di <b>Benefit</b>.</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+
     {{-- ============ SETTINGS ============ --}}
     @elseif ($tab === 'settings')
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -193,32 +281,21 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
             </div>
 
             <div>
-                <h3 class="font-display font-semibold text-primary mb-2">Tier Membership</h3>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead class="text-xs uppercase text-gray-500">
-                            <tr>
-                                <th class="text-left py-2">Tier</th>
-                                <th class="text-left py-2">Minimal total poin didapat</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-primary-100">
-                            <tr>
-                                <td class="py-2 font-medium">Bronze</td>
-                                <td class="py-2 pr-3 text-gray-500">0 (semua member)</td>
-                            </tr>
-                            <tr>
-                                <td class="py-2 font-medium">Silver</td>
-                                <td class="py-2 pr-3"><input name="silver_threshold" type="number" min="1" value="{{ old('silver_threshold', $settings->silver_threshold) }}" required class="{{ $input }} max-w-[160px]" /></td>
-                            </tr>
-                            <tr>
-                                <td class="py-2 font-medium">Gold</td>
-                                <td class="py-2 pr-3"><input name="gold_threshold" type="number" min="2" value="{{ old('gold_threshold', $settings->gold_threshold) }}" required class="{{ $input }} max-w-[160px]" /></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-                <p class="text-xs text-gray-500 mt-1">Tier dihitung dari total poin. Poin tidak ditukar, hanya untuk naik tier.</p>
+                <h3 class="font-display font-semibold text-primary mb-2">Member Tanpa Tier</h3>
+                <label class="block text-sm text-gray-600 mb-1">Label untuk member yang belum mencapai tier mana pun</label>
+                <input name="no_tier_label" maxlength="50" value="{{ old('no_tier_label', $settings->noTierLabel()) }}" required class="{{ $input }} max-w-xs" />
+            </div>
+
+            <div>
+                <h3 class="font-display font-semibold text-primary mb-2">Reset Poin Tahunan</h3>
+                <label class="flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" name="yearly_reset_enabled" value="1" @checked($settings->yearly_reset_enabled) />
+                    Reset poin semua member ke 0 setiap 1 Januari
+                </label>
+                <p class="text-xs text-gray-500 mt-1">
+                    Karena tier mengikuti poin, member kembali ke {{ $noTier }} setelah reset.
+                    @if ($settings->last_reset_year) Reset terakhir dicatat untuk tahun {{ $settings->last_reset_year }}. @endif
+                </p>
             </div>
 
             <div class="flex justify-end">
@@ -255,19 +332,28 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-primary-100">
-                        @foreach (\App\Models\LoyaltySetting::TIERS as $t)
                         <tr>
-                            <td class="py-2"><span class="status-pill {{ $tierPill[$t] }} capitalize">{{ $t }}</span></td>
-                            <td class="py-2 text-gray-500">{{ number_format($settings->thresholdFor($t), 0, ',', '.') }}</td>
-                            <td class="py-2"><input name="{{ $t }}_discount" type="number" min="0" max="100" step="0.5" value="{{ old($t.'_discount', $settings->discountFor($t)) }}" required class="{{ $input }} max-w-[140px]" /></td>
+                            <td class="py-2"><span class="status-pill is-muted">{{ $noTier }}</span></td>
+                            <td class="py-2 text-gray-500">-</td>
+                            <td class="py-2 text-gray-500">0 (tanpa potongan)</td>
+                        </tr>
+                        @foreach ($tiers as $t)
+                        <tr>
+                            <td class="py-2"><span class="status-pill is-strong">{{ $t->name }}</span></td>
+                            <td class="py-2 text-gray-500">{{ number_format($t->min_points, 0, ',', '.') }}</td>
+                            <td class="py-2"><input name="discounts[{{ $t->id }}]" type="number" min="0" max="100" step="0.5" value="{{ old('discounts.'.$t->id, $t->discount_percent + 0) }}" required class="{{ $input }} max-w-[140px]" /></td>
                         </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
+            @if ($tiers->isEmpty())
+            <p class="text-sm text-gray-500">Belum ada tier. Tambahkan dulu di submenu <a href="{{ route('admin.membership.index', ['tab' => 'tiers']) }}" class="text-primary underline">Tier</a>.</p>
+            @else
             <div class="flex justify-end">
                 <button class="btn-action btn-edit btn-action-lg">Simpan Potongan</button>
             </div>
+            @endif
         </form>
 
         <div class="bg-primary-50 rounded-2xl border border-primary-100 p-5 text-sm text-gray-700 space-y-2 h-fit">
@@ -285,14 +371,14 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
     @elseif ($tab === 'benefit')
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div class="lg:col-span-2 space-y-4">
-            @foreach (\App\Models\LoyaltySetting::TIERS as $t)
+            @forelse ($tiers as $t)
             <div class="bg-white rounded-2xl border border-primary-100 shadow-sm">
                 <div class="px-4 py-3 border-b border-primary-100 flex items-center gap-2">
-                    <span class="status-pill {{ $tierPill[$t] }} capitalize">{{ $t }}</span>
-                    <span class="text-xs text-gray-500">Potongan {{ $settings->discountFor($t) + 0 }}% per transaksi</span>
+                    <span class="status-pill is-strong">{{ $t->name }}</span>
+                    <span class="text-xs text-gray-500">Potongan {{ $t->discount_percent + 0 }}% per transaksi</span>
                 </div>
                 <ul class="divide-y divide-primary-100">
-                    @forelse ($benefits->where('tier', $t) as $b)
+                    @forelse ($benefits->where('membership_tier_id', $t->id) as $b)
                     <li class="px-4 py-3 flex items-start justify-between gap-3">
                         <div>
                             <div class="font-medium text-primary">
@@ -325,9 +411,14 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
                     @endforelse
                 </ul>
             </div>
-            @endforeach
+            @empty
+            <div class="bg-white rounded-2xl border border-primary-100 p-5 shadow-sm text-sm text-gray-500">
+                Belum ada tier. Tambahkan dulu di submenu <a href="{{ route('admin.membership.index', ['tab' => 'tiers']) }}" class="text-primary underline">Tier</a>.
+            </div>
+            @endforelse
         </div>
 
+        @if ($tiers->isNotEmpty())
         <div class="bg-white rounded-2xl border border-primary-100 p-5 shadow-sm h-fit">
             <h3 class="font-display font-semibold text-primary mb-3">Tambah Benefit</h3>
             <form method="POST" action="{{ route('admin.membership.benefits.store') }}" class="space-y-3">
@@ -337,6 +428,7 @@ $typeLabel = ['earn' => ['Dapat', 'is-success'], 'redeem' => ['Tukar (lama)', 'i
             </form>
             <p class="text-xs text-gray-500 mt-3">Benefit tampil di aplikasi customer. Pemberiannya dilakukan manual oleh staf.</p>
         </div>
+        @endif
     </div>
     @endif
 </div>

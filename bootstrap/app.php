@@ -13,18 +13,22 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
-        web: __DIR__.'/../routes/web.php',
-        api: __DIR__.'/../routes/api.php',
-        commands: __DIR__.'/../routes/console.php',
+        web: __DIR__ . '/../routes/web.php',
+        api: __DIR__ . '/../routes/api.php',
+        commands: __DIR__ . '/../routes/console.php',
         health: '/up',
         apiPrefix: 'api',
     )
     ->withCommands([
         ExpireUnpaidOrders::class,
+        \App\Console\Commands\ResetYearlyPoints::class,
     ])
     ->withSchedule(function (\Illuminate\Console\Scheduling\Schedule $schedule): void {
         // Cek setiap menit untuk order QRIS/VA yang pembayarannya kedaluwarsa
         $schedule->command('orders:expire-unpaid')->everyMinute()->withoutOverlapping();
+
+        // Reset poin member tiap awal tahun. Dicek harian; hanya jalan sekali per tahun.
+        $schedule->command('loyalty:reset-yearly')->dailyAt('00:05')->withoutOverlapping();
     })
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
@@ -33,7 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'owner' => EnsureOwner::class,
         ]);
         // Redirect guests to admin login when they try to enter the dashboard.
-        $middleware->redirectGuestsTo(fn () => route('admin.login'));
+        $middleware->redirectGuestsTo(fn() => route('admin.login'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->render(function (\Throwable $e, Request $request) {
@@ -58,8 +62,10 @@ return Application::configure(basePath: dirname(__DIR__))
                 ], 401);
             }
 
-            if ($e instanceof \Illuminate\Database\Eloquent\ModelNotFoundException
-                || $e instanceof \Symfony\Component\HttpKernel\Exception\NotFoundHttpException) {
+            if (
+                $e instanceof \Illuminate\Database\Eloquent\ModelNotFoundException
+                || $e instanceof \Symfony\Component\HttpKernel\Exception\NotFoundHttpException
+            ) {
                 return response()->json([
                     'success' => false,
                     'data' => null,

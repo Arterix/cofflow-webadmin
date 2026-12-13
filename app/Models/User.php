@@ -13,8 +13,14 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     protected $fillable = [
-        'name', 'email', 'phone', 'password',
-        'role', 'is_active', 'avatar_url', 'fcm_token',
+        'name',
+        'email',
+        'phone',
+        'password',
+        'role',
+        'is_active',
+        'avatar_url',
+        'fcm_token',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -37,13 +43,22 @@ class User extends Authenticatable
         ];
     }
 
+    /** Nama tier sekarang (atau label tanpa tier). Null untuk non-customer. */
     public function getTierAttribute(): ?string
     {
         if (! $this->isCustomer()) {
             return null;
         }
 
-        return LoyaltySetting::current()->tierFor((int) $this->lifetime_points);
+        return LoyaltySetting::current()->tierNameFor((int) $this->lifetime_points);
+    }
+
+    /** Model tier sekarang, atau null jika belum masuk tier mana pun / bukan customer. */
+    public function membershipTier(): ?MembershipTier
+    {
+        return $this->isCustomer()
+            ? LoyaltySetting::current()->tierFor((int) $this->lifetime_points)
+            : null;
     }
 
     public function pointTransactions(): HasMany

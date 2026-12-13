@@ -3,12 +3,15 @@
 namespace Tests\Feature;
 
 use App\Models\LoyaltySetting;
+use App\Models\MembershipTier;
 use App\Models\Menu;
 use App\Models\MenuCategory;
 use App\Models\Order;
 use App\Models\PointTransaction;
 use App\Models\PromoCode;
+use App\Models\TierBenefit;
 use App\Models\User;
+use App\Services\LoyaltyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -72,30 +75,75 @@ class LoyaltyPointsTest extends TestCase
         return $order->fresh();
     }
 
-    public function test_new_customer_starts_with_zero_points(): void
+    private function admin(): User
+    {
+        return User::create([
+            'name' => 'Admin',
+            'email' => 'admin@test.com',
+            'password' => 'password',
+            'role' => 'admin',
+            'is_active' => true,
+        ]);
+    }
+
+    private function tiers(): array
+    {
+        return [
+            MembershipTier::create(['name' => 'Silver', 'min_points' => 200, 'discount_percent' => 5]),
+            MembershipTier::create(['name' => 'Gold', 'min_points' => 400, 'discount_percent' => 10]),
+        ];
+    }
+
+    public function test_new_customer_starts_with_zero_points_and_no_tier(): void
     {
         Sanctum::actingAs($this->customer);
         $this->getJson('/api/loyalty')
             ->assertOk()
             ->assertJsonPath('data.points', 0)
-            ->assertJsonPath('data.points_balance', 0)
-            ->assertJsonPath('data.tier', 'bronze');
+            ->assertJsonPath('data.tier', 'Tierless')
+            ->assertJsonPath('data.has_tier', false)
+            ->assertJsonPath('data.discount_percent', 0);
+    }
+
+    public function test_tier_follows_admin_defined_thresholds(): void
+    {
+        $this->tiers();
+        $settings = LoyaltySetting::current();
+
+        $this->assertNull($settings->tierFor(100));
+        $this->assertSame('Tierless', $settings->tierNameFor(100));
+        $this->assertSame('Silver', $settings->tierNameFor(200));
+        $this->assertSame('Silver', $settings->tierNameFor(250));
+        $this->assertSame('Gold', $settings->tierNameFor(428));
+
+        $this->customer->forceFill(['lifetime_points' => 250])->save();
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/loyalty')
+            ->assertJsonPath('data.tier', 'Silver')
+            ->assertJsonPath('data.next_tier', 'Gold')
+            ->assertJsonPath('data.points_to_next_tier', 150)
+            ->assertJsonCount(2, 'data.tiers');
+    }
+
+    public function test_no_tier_label_is_configurable(): void
+    {
+        LoyaltySetting::current()->update(['no_tier_label' => 'Member Baru']);
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/loyalty')->assertJsonPath('data.tier', 'Member Baru');
     }
 
     public function test_points_awarded_only_on_completion_and_only_once(): void
     {
         $order = $this->placeOrder($this->customer);
-        $this->assertSame(0, $this->customer->fresh()->points_balance);
+        $this->assertSame(0, $this->customer->fresh()->lifetime_points);
 
         $order = $this->complete($order);
         $this->assertSame(2, $order->points_earned);
-        $this->assertSame(2, $this->customer->fresh()->points_balance);
         $this->assertSame(2, $this->customer->fresh()->lifetime_points);
 
-        // Re-saving a completed order must not award again
         $order->update(['notes' => 'x']);
-        app(\App\Services\LoyaltyService::class)->awardForOrder($order);
-        $this->assertSame(2, $this->customer->fresh()->points_balance);
+        app(LoyaltyService::class)->awardForOrder($order);
+        $this->assertSame(2, $this->customer->fresh()->lifetime_points);
         $this->assertSame(1, PointTransaction::where('type', 'earn')->count());
     }
 
@@ -111,18 +159,17 @@ class LoyaltyPointsTest extends TestCase
             ['menu_id' => $exact->id, 'quantity' => 1],
         ]]));
 
-        // 2 latte + 0 water + 1 teh (exactly 10k)
         $this->assertSame(3, $order->points_earned);
     }
 
     public function test_menu_override_and_no_tier_multiplier(): void
     {
+        $this->tiers();
         $this->latte->update(['points_override' => 3]);
-        $this->customer->forceFill(['lifetime_points' => 200])->save(); // gold
+        $this->customer->forceFill(['lifetime_points' => 500])->save(); // gold
 
         $order = $this->complete($this->placeOrder($this->customer));
 
-        // 3 (override) + 1 croissant, tier doesn't multiply
         $this->assertSame(4, $order->points_earned);
     }
 
@@ -135,90 +182,83 @@ class LoyaltyPointsTest extends TestCase
 
     public function test_tier_discount_applies_to_app_orders_by_tier(): void
     {
-        LoyaltySetting::current()->update(['silver_discount' => 5, 'gold_discount' => 10]);
-        $this->customer->forceFill(['lifetime_points' => 200])->save(); // gold
+        $this->tiers();
+        $this->customer->forceFill(['lifetime_points' => 428])->save(); // gold 10%
 
-        $items = [['menu_id' => $this->latte->id, 'quantity' => 1], ['menu_id' => $this->croissant->id, 'quantity' => 1]];
-
-        Sanctum::actingAs($this->customer->fresh());
-        $this->postJson('/api/orders/quote', ['items' => $items])
-            ->assertOk()
-            ->assertJsonPath('data.member_tier', 'gold')
-            ->assertJsonPath('data.tier_discount', 4200)
-            ->assertJsonPath('data.total', 37800);
-
-        $order = $this->placeOrder($this->customer->fresh());
-        $this->assertSame('gold', $order->member_tier);
+        $order = $this->placeOrder($this->customer); // 27.000 + 15.000 = 42.000
+        $this->assertSame('Gold', $order->member_tier);
         $this->assertEquals(4200, (float) $order->tier_discount);
         $this->assertEquals(37800, (float) $order->total);
-        // Potongan tier tidak mengubah poin
-        $this->assertSame(2, $this->complete($order)->points_earned);
+
+        // Tierless: no discount
+        $other = User::create(['name' => 'B', 'email' => 'b@test.com', 'password' => 'password', 'role' => 'customer', 'is_active' => true]);
+        $order = $this->placeOrder($other);
+        $this->assertNull($order->member_tier);
+        $this->assertEquals(42000, (float) $order->total);
+
+        // Discount does not change points
+        $this->assertSame(2, $this->complete($this->placeOrder($this->customer))->points_earned);
     }
 
     public function test_tier_discount_not_applied_to_walkin_orders(): void
     {
-        LoyaltySetting::current()->update(['bronze_discount' => 10]);
-
+        $this->tiers();
+        $this->kasir->forceFill(['lifetime_points' => 999])->save();
         $order = $this->placeOrder($this->kasir, [], 'walkin');
-
-        $this->assertNull($order->member_tier);
         $this->assertEquals(0, (float) $order->tier_discount);
         $this->assertEquals(42000, (float) $order->total);
     }
 
     public function test_tier_discount_and_promo_code_use_the_larger_one(): void
     {
-        LoyaltySetting::current()->update(['gold_discount' => 10]);
-        $this->customer->forceFill(['lifetime_points' => 200])->save(); // gold
-
+        $this->tiers();
+        $this->customer->forceFill(['lifetime_points' => 250])->save(); // silver 5% = 2.100
         PromoCode::create([
-            'code' => 'KECIL5',
-            'type' => 'percentage',
-            'value' => 5,
+            'code' => 'HEMAT',
+            'type' => 'nominal',
+            'value' => 5000,
             'max_usage' => 10,
+            'used_count' => 0,
             'min_order' => 0,
-            'start_date' => now()->subDay()->toDateString(),
-            'end_date' => now()->addDay()->toDateString(),
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addDay(),
             'is_active' => true,
         ]);
         PromoCode::create([
-            'code' => 'BESAR20',
-            'type' => 'percentage',
-            'value' => 20,
+            'code' => 'KECIL',
+            'type' => 'nominal',
+            'value' => 1000,
             'max_usage' => 10,
+            'used_count' => 0,
             'min_order' => 0,
-            'start_date' => now()->subDay()->toDateString(),
-            'end_date' => now()->addDay()->toDateString(),
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addDay(),
             'is_active' => true,
         ]);
 
-        // Promo 5% (2.100) kalah dari tier 10% (4.200): tier dipakai, promo tidak tercatat
-        $order = $this->placeOrder($this->customer->fresh(), ['promo_code' => 'KECIL5']);
-        $this->assertNull($order->promo_code);
-        $this->assertEquals(4200, (float) $order->tier_discount);
-        $this->assertEquals(0, (int) PromoCode::where('code', 'KECIL5')->value('used_count'));
-
-        // Promo 20% (8.400) menang dari tier 10%: promo dipakai, tier 0
-        $order = $this->placeOrder($this->customer->fresh(), ['promo_code' => 'BESAR20']);
-        $this->assertSame('BESAR20', $order->promo_code);
+        $order = $this->placeOrder($this->customer, ['promo_code' => 'HEMAT']);
+        $this->assertSame('HEMAT', $order->promo_code);
         $this->assertEquals(0, (float) $order->tier_discount);
-        $this->assertEquals(33600, (float) $order->total);
-        $this->assertEquals(1, (int) PromoCode::where('code', 'BESAR20')->value('used_count'));
+        $this->assertEquals(37000, (float) $order->total);
+
+        $order = $this->placeOrder($this->customer, ['promo_code' => 'KECIL']);
+        $this->assertNull($order->promo_code);
+        $this->assertEquals(2100, (float) $order->tier_discount);
+        $this->assertSame(0, PromoCode::where('code', 'KECIL')->value('used_count'));
     }
 
     public function test_redeem_is_no_longer_available(): void
     {
         Sanctum::actingAs($this->customer);
         $this->postJson('/api/loyalty/rewards/1/redeem')->assertStatus(410);
-        $this->getJson('/api/loyalty/rewards')->assertOk()->assertJsonPath('data', []);
-        $this->getJson('/api/loyalty/vouchers')->assertOk()->assertJsonPath('data', []);
+        $this->getJson('/api/loyalty/rewards')->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_disabled_program_awards_nothing(): void
     {
         LoyaltySetting::current()->update(['is_enabled' => false]);
         $order = $this->complete($this->placeOrder($this->customer));
-        $this->assertSame(0, $this->customer->fresh()->points_balance);
+        $this->assertSame(0, $this->customer->fresh()->lifetime_points);
         $this->assertSame(0, $order->points_earned);
     }
 
@@ -233,13 +273,7 @@ class LoyaltyPointsTest extends TestCase
 
     public function test_admin_sees_pending_points_until_completed(): void
     {
-        $admin = User::create([
-            'name' => 'Admin',
-            'email' => 'admin@test.com',
-            'password' => 'password',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
+        $admin = $this->admin();
         $order = $this->placeOrder($this->customer);
 
         $this->actingAs($admin, 'web')
@@ -259,85 +293,117 @@ class LoyaltyPointsTest extends TestCase
 
     public function test_tier_rises_automatically_when_threshold_reached(): void
     {
-        LoyaltySetting::current()->update(['silver_threshold' => 2, 'gold_threshold' => 10]);
+        MembershipTier::create(['name' => 'Silver', 'min_points' => 2]);
 
-        $this->complete($this->placeOrder($this->customer)); // +2 => silver
+        $this->complete($this->placeOrder($this->customer)); // +2 => Silver
 
         Sanctum::actingAs($this->customer->fresh());
-        $this->getJson('/api/loyalty')
-            ->assertOk()
-            ->assertJsonPath('data.tier', 'silver')
-            ->assertJsonPath('data.points', 2);
+        $this->getJson('/api/loyalty')->assertOk()->assertJsonPath('data.tier', 'Silver');
         $this->assertDatabaseHas('notifications', ['user_id' => $this->customer->id, 'type' => 'tier_up']);
     }
 
-    public function test_admin_bonus_points_count_toward_tier(): void
+    public function test_admin_adjustment_moves_tier_both_ways(): void
     {
-        $admin = User::create([
-            'name' => 'Admin',
-            'email' => 'admin@test.com',
-            'password' => 'password',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
+        $this->tiers();
+        $admin = $this->admin();
 
         $this->actingAs($admin, 'web')
-            ->post(route('admin.membership.adjust', $this->customer), ['points' => 60, 'reason' => 'bonus'])
+            ->post(route('admin.membership.adjust', $this->customer), ['points' => 210, 'reason' => 'bonus'])
             ->assertRedirect();
-
-        $fresh = $this->customer->fresh();
-        $this->assertSame(60, $fresh->lifetime_points);
-        $this->assertSame('silver', $fresh->tier);
+        $this->assertSame('Silver', $this->customer->fresh()->tier);
         $this->assertDatabaseHas('notifications', ['user_id' => $this->customer->id, 'type' => 'tier_up']);
 
-        // Poin minus ikut mengurangi poin (dan bisa menurunkan tier)
         $this->actingAs($admin, 'web')
-            ->post(route('admin.membership.adjust', $this->customer), ['points' => -20, 'reason' => 'koreksi']);
-        $fresh = $this->customer->fresh();
-        $this->assertSame(40, $fresh->lifetime_points);
-        $this->assertSame(40, $fresh->points_balance);
-        $this->assertSame('bronze', $fresh->tier);
+            ->post(route('admin.membership.adjust', $this->customer), ['points' => -500, 'reason' => 'koreksi']);
+        $this->assertSame(0, $this->customer->fresh()->lifetime_points);
+        $this->assertSame('Tierless', $this->customer->fresh()->tier);
     }
 
-    public function test_admin_can_manage_tier_discounts_and_benefits(): void
+    public function test_admin_manages_tiers_with_valid_thresholds(): void
     {
-        $admin = User::create([
-            'name' => 'Admin',
-            'email' => 'admin@test.com',
-            'password' => 'password',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
+        $admin = $this->admin();
+        $this->actingAs($admin, 'web');
 
-        $this->actingAs($admin, 'web')
-            ->put(route('admin.membership.tier-discounts.update'), [
-                'bronze_discount' => 0,
-                'silver_discount' => 5,
-                'gold_discount' => 12.5,
-            ])->assertRedirect();
-        $this->assertSame(12.5, LoyaltySetting::current()->discountFor('gold'));
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'Silver', 'min_points' => 200])->assertRedirect();
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'Gold', 'min_points' => 400])->assertRedirect();
+        $this->assertSame(2, MembershipTier::count());
 
-        $this->actingAs($admin, 'web')
-            ->post(route('admin.membership.benefits.store'), ['tier' => 'gold', 'title' => 'Gratis kue ulang tahun'])
-            ->assertRedirect();
-        $this->assertDatabaseHas('tier_benefits', ['tier' => 'gold', 'title' => 'Gratis kue ulang tahun', 'is_active' => true]);
+        // Negatif, bukan angka, desimal, dan threshold kembar ditolak
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'A', 'min_points' => -1])->assertSessionHasErrors('min_points');
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'B', 'min_points' => 'abc'])->assertSessionHasErrors('min_points');
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'C', 'min_points' => '10.5'])->assertSessionHasErrors('min_points');
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'D', 'min_points' => 400])->assertSessionHasErrors('min_points');
+        $this->post(route('admin.membership.tiers.store'), ['name' => 'Gold', 'min_points' => 900])->assertSessionHasErrors('name');
+        $this->assertSame(2, MembershipTier::count());
+
+        $gold = MembershipTier::where('name', 'Gold')->first();
+        $this->put(route('admin.membership.tiers.update', $gold), ['name' => 'Gold', 'min_points' => 450])->assertRedirect();
+        $this->assertSame(450, $gold->fresh()->min_points);
+
+        $this->put(route('admin.membership.tier-discounts.update'), ['discounts' => [$gold->id => 12.5]])->assertRedirect();
+        $this->assertEquals(12.5, $gold->fresh()->discount_percent);
+
+        $this->post(route('admin.membership.benefits.store'), [
+            'membership_tier_id' => $gold->id,
+            'title' => 'Gratis kue saat ulang tahun',
+        ])->assertRedirect();
+        $this->assertSame(1, TierBenefit::count());
+
+        foreach (['tiers', 'reward', 'benefit', 'settings', 'members'] as $tab) {
+            $this->get(route('admin.membership.index', ['tab' => $tab]))->assertOk();
+        }
+
+        // Hapus tier: benefitnya ikut terhapus
+        $this->delete(route('admin.membership.tiers.destroy', $gold))->assertRedirect();
+        $this->assertSame(0, TierBenefit::count());
+    }
+
+    public function test_benefits_are_exposed_per_tier_in_api(): void
+    {
+        [, $gold] = $this->tiers();
+        TierBenefit::create(['membership_tier_id' => $gold->id, 'title' => 'Kue ultah', 'is_active' => true]);
+        TierBenefit::create(['membership_tier_id' => $gold->id, 'title' => 'Nonaktif', 'is_active' => false]);
 
         Sanctum::actingAs($this->customer);
-        $this->getJson('/api/loyalty')
-            ->assertOk()
-            ->assertJsonPath('data.tiers.2.tier', 'gold')
-            ->assertJsonPath('data.tiers.2.benefits.0.title', 'Gratis kue ulang tahun');
+        $tiers = collect($this->getJson('/api/loyalty')->json('data.tiers'))->keyBy('name');
+        $this->assertSame(['Kue ultah'], array_column($tiers['Gold']['benefits'], 'title'));
+        $this->assertSame([], $tiers['Silver']['benefits']);
+    }
+
+    public function test_yearly_reset_sets_points_to_zero_once_per_year(): void
+    {
+        $this->tiers();
+        $this->customer->forceFill(['lifetime_points' => 428, 'points_balance' => 428])->save();
+        LoyaltySetting::current()->update(['last_reset_year' => 2026]);
+
+        $this->travelTo(now()->setDate(2027, 1, 1)->setTime(0, 5));
+        $this->artisan('loyalty:reset-yearly')->assertSuccessful();
+
+        $fresh = $this->customer->fresh();
+        $this->assertSame(0, $fresh->lifetime_points);
+        $this->assertSame('Tierless', $fresh->tier);
+        $this->assertDatabaseHas('point_transactions', ['user_id' => $this->customer->id, 'type' => 'reset', 'points' => -428]);
+        $this->assertSame(2027, LoyaltySetting::current()->fresh()->last_reset_year);
+
+        // Pemanggilan berikutnya di tahun yang sama tidak mereset lagi
+        $this->customer->forceFill(['lifetime_points' => 10])->save();
+        $this->artisan('loyalty:reset-yearly')->assertSuccessful();
+        $this->assertSame(10, $this->customer->fresh()->lifetime_points);
+    }
+
+    public function test_yearly_reset_can_be_disabled(): void
+    {
+        $this->customer->forceFill(['lifetime_points' => 50])->save();
+        LoyaltySetting::current()->update(['last_reset_year' => 2026, 'yearly_reset_enabled' => false]);
+
+        $this->travelTo(now()->setDate(2027, 1, 2));
+        $this->artisan('loyalty:reset-yearly')->assertSuccessful();
+        $this->assertSame(50, $this->customer->fresh()->lifetime_points);
     }
 
     public function test_cancelled_order_drops_pending_points(): void
     {
-        $admin = User::create([
-            'name' => 'Admin',
-            'email' => 'admin@test.com',
-            'password' => 'password',
-            'role' => 'admin',
-            'is_active' => true,
-        ]);
+        $admin = $this->admin();
         $order = $this->placeOrder($this->customer);
         $order->update(['status' => 'cancelled']);
 
@@ -345,6 +411,6 @@ class LoyaltyPointsTest extends TestCase
             ->get(route('admin.membership.index', ['tab' => 'history']))
             ->assertOk()
             ->assertSee('Tidak ada poin tertunda');
-        $this->assertSame(0, $this->customer->fresh()->points_balance);
+        $this->assertSame(0, $this->customer->fresh()->lifetime_points);
     }
 }

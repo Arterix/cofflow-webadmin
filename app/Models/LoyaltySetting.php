@@ -3,19 +3,16 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
 class LoyaltySetting extends Model
 {
-    public const TIERS = ['bronze', 'silver', 'gold'];
-
     protected $fillable = [
         'is_enabled',
         'min_item_price',
-        'silver_threshold',
-        'gold_threshold',
-        'bronze_discount',
-        'silver_discount',
-        'gold_discount',
+        'no_tier_label',
+        'yearly_reset_enabled',
+        'last_reset_year',
     ];
 
     protected function casts(): array
@@ -23,11 +20,8 @@ class LoyaltySetting extends Model
         return [
             'is_enabled' => 'boolean',
             'min_item_price' => 'integer',
-            'silver_threshold' => 'integer',
-            'gold_threshold' => 'integer',
-            'bronze_discount' => 'float',
-            'silver_discount' => 'float',
-            'gold_discount' => 'float',
+            'yearly_reset_enabled' => 'boolean',
+            'last_reset_year' => 'integer',
         ];
     }
 
@@ -46,33 +40,44 @@ class LoyaltySetting extends Model
         static::saved(fn() => app()->forgetInstance(self::class));
     }
 
-    public function tierFor(int $lifetimePoints): string
+    /**
+     * Semua tier buatan admin, urut dari minimal poin terkecil. Di-cache per request.
+     *
+     * @return Collection<int, MembershipTier>
+     */
+    public static function tiers(): Collection
     {
-        if ($lifetimePoints >= $this->gold_threshold) {
-            return 'gold';
-        }
-        if ($lifetimePoints >= $this->silver_threshold) {
-            return 'silver';
+        if (! app()->bound('loyalty.tiers')) {
+            app()->instance('loyalty.tiers', MembershipTier::orderBy('min_points')->get());
         }
 
-        return 'bronze';
+        return app('loyalty.tiers');
     }
 
-    public function thresholdFor(string $tier): int
+    /** Tier tertinggi yang minimal poinnya sudah tercapai, atau null (tanpa tier). */
+    public function tierFor(int $points): ?MembershipTier
     {
-        return match ($tier) {
-            'gold' => $this->gold_threshold,
-            'silver' => $this->silver_threshold,
-            default => 0,
-        };
+        return static::tiers()->filter(fn(MembershipTier $t) => $points >= $t->min_points)->last();
     }
 
-    public function discountFor(string $tier): float
+    /** Tier berikutnya di atas poin sekarang, atau null jika sudah tier tertinggi. */
+    public function nextTierFor(int $points): ?MembershipTier
     {
-        return (float) match ($tier) {
-            'gold' => $this->gold_discount,
-            'silver' => $this->silver_discount,
-            default => $this->bronze_discount,
-        };
+        return static::tiers()->first(fn(MembershipTier $t) => $t->min_points > $points);
+    }
+
+    public function tierNameFor(int $points): string
+    {
+        return $this->tierFor($points)?->name ?? $this->noTierLabel();
+    }
+
+    public function discountFor(int $points): float
+    {
+        return (float) ($this->tierFor($points)?->discount_percent ?? 0);
+    }
+
+    public function noTierLabel(): string
+    {
+        return $this->no_tier_label ?: 'Tierless';
     }
 }

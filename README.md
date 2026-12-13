@@ -21,12 +21,13 @@ Stack: **Laravel 13**, **PHP 8.4**, **Tailwind CSS v4**, **Vite**, **PostgreSQL/
 -   **Stock Restoration Guard** — pelacakan `stock_restored_at` pada pesanan untuk menjamin stok hanya dikembalikan tepat satu kali saat pesanan dibatalkan.
 -   **Opname Stok** — kasir/admin catat stok fisik end-of-shift, admin review & approve untuk menyesuaikan `current_stock`. Variance tracking + reason code.
 -   **Diskon** — 3 jenis: per-produk, kode promo, dan event discount (multi-menu), masing-masing diakses lewat dropdown **Diskon** di sidebar. Potongan khusus member per tier diatur di halaman Membership.
--   **Membership & Poin** — member customer mendapat poin dari pesanan aplikasi customer (lihat [Program Poin Member](#program-poin-member)). Poin hanya menjadi indikator naik tier, tidak ditukar. Dropdown **Membership** di sidebar berisi 5 submenu: Member, Riwayat Poin, Pengaturan Poin, Reward Poin (potongan % per tier), dan Benefit (keuntungan tiap tier).
+-   **Membership & Poin** — member customer mendapat poin dari pesanan aplikasi customer (lihat [Program Poin Member](#program-poin-member)). Poin hanya menjadi indikator tier, tidak ditukar, dan **direset ke 0 setiap awal tahun** (bisa dimatikan). **Tier dibuat sendiri oleh admin** (nama + minimal poin), customer yang belum mencapai tier mana pun berstatus _Tierless_. Dropdown **Membership** di sidebar berisi 6 submenu: Member, Riwayat Poin, Tier, Pengaturan Poin, Reward Poin (potongan % per tier), dan Benefit (keuntungan tiap tier).
 -   **Order Monitor** — daftar order read-only dengan filter status/tipe/tanggal. Tampilan terurut per hari secara kronologis (`DATE(created_at) ASC, queue_number ASC`) dengan format nomor antrean 3 digit (`#001`, `#002`, dst.) yang mereset setiap pergantian hari.
 -   **Pegawai** — kelola akun kasir/admin, aktif/nonaktif.
 -   **Laporan** — laporan rentang tanggal: total order, revenue, per metode bayar, top 10 menu.
--   **Push Notification** — FCM alerts ke kasir/admin saat order baru, stok kritis, status berubah.
+-   **Push Notification** — FCM alerts ke kasir/admin saat order baru, stok kritis, status berubah; ke customer saat poin bertambah dan naik tier.
 -   **Payment Gateway** — integrasi Midtrans (QRIS + Virtual Account) dengan webhook signature verification.
+-   **Scheduler** — pembatalan otomatis order QRIS/VA yang lewat batas bayar (tiap menit) dan reset poin tahunan (dicek harian). Lihat [Scheduler](#scheduler-tugas-otomatis).
 
 ---
 
@@ -41,17 +42,18 @@ Request → Controller (thin) → Service (business logic) → Model → Databas
 ```
 
 -   **Controller tipis** — hanya validasi input, delegasi ke service, dan return response.
--   **5 Service class** mengenkapsulasi business logic:
+-   **Service class** mengenkapsulasi business logic:
 
 | Service           | Tanggung Jawab                                                                                                              |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `StockService`    | Validasi stok, deduction (dengan `lockForUpdate` untuk mencegah race condition), restoration pada cancel, opname adjustment |
 | `DiscountService` | Kalkulasi diskon multi-layer (produk, event, promo, potongan tier member), batch-load untuk optimasi query                  |
+| `LoyaltyService`  | Hitung poin, tentukan tier dari poin, award poin saat order selesai, penyesuaian manual, reset poin tahunan                 |
 | `MidtransService` | Payment gateway QRIS/VA, webhook signature verification (reject di production bila key kosong)                              |
 | `FcmService`      | Push notification via Firebase + persist ke DB                                                                              |
 | `QueueService`    | Generate queue number harian dengan atomic locking                                                                          |
 
--   **OrderObserver** — hook ke event `created`/`updated` untuk trigger FCM alerts dan stock restoration saat cancel.
+-   **OrderObserver** — hook ke event `created`/`updated` untuk trigger FCM alerts, stock restoration saat cancel, dan award poin saat completed.
 -   **Dual controller hierarchy**: `Api/` return JSON via `ApiResponse` trait; `Web/` return Blade views.
 -   **Discount tidak stack** — saat banyak diskon eligible per item, hanya nilai terbesar yang dipakai.
 -   **Status FSM** divalidasi di `StaffOrderController`:
@@ -62,6 +64,7 @@ Request → Controller (thin) → Service (business logic) → Model → Databas
 -   **Stock deduction** menggunakan `lockForUpdate()` pada ingredients di dalam `DB::transaction()` — mencegah race condition saat concurrent orders.
 -   **Queue number** menggunakan `lockForUpdate()` pada `MAX(queue_number)` — mencegah duplicate queue numbers.
 -   **Order creation atomic** — validasi stok, create order, insert items, deduct stok semua di dalam satu transaction. Gagal di step manapun → rollback semua.
+-   **Poin member** — award poin dan reset tahunan berjalan di dalam transaction dengan `lockForUpdate()`. Award idempoten lewat `points_awarded_at`, reset idempoten lewat `loyalty_settings.last_reset_year`.
 -   **Webhook signature** — di-reject di production bila server key tidak dikonfigurasi. Hanya bypass di local/testing.
 
 ### API Response Format
@@ -98,7 +101,7 @@ Komponen reusable:
 -   **`.btn-action`** + variants (`.btn-add` / `.btn-edit` / `.btn-delete` / `.btn-info`) — konsistensi tombol aksi. Ukurannya ringkas untuk tabel desktop (tinggi minimal `2rem`, font `0.75rem`), dan otomatis naik ke `2.5rem` di layar ≤ 640px supaya tetap nyaman disentuh di HP.
 -   **`.btn-action-lg`** — tombol form utama (Simpan, Cari, Tambah), sedikit lebih besar dari tombol tabel (tinggi minimal `2.375rem`, font `0.8125rem`).
 -   **`.table-actions`** — wadah tombol aksi di kolom tabel (grid 2 kolom, lebar seragam lewat variabel `--table-action-width`).
--   **`.status-pill`** + variants (`.is-success` / `.is-danger` / `.is-warning` / `.is-info` / `.is-muted` / `.is-strong`) — badge status seragam di seluruh halaman.
+-   **`.status-pill`** + variants (`.is-success` / `.is-danger` / `.is-warning` / `.is-info` / `.is-muted` / `.is-strong`) — badge status seragam di seluruh halaman. Tier member memakai `.is-strong`, status _Tierless_ memakai `.is-muted`.
 -   **Sidebar** ([resources/views/admin/partials/sidebar.blade.php](resources/views/admin/partials/sidebar.blade.php)) — semua menu didefinisikan di array `$navItems`. Setiap item punya `section` (grup), dan item yang berisi `children` + `default_tab` otomatis dirender sebagai dropdown yang submenunya menuju `?tab=<key>`. Dropdown memakai elemen `<details>` tanpa JavaScript. Class `.nav-section` dipakai untuk grup dan `.nav-group` untuk dropdown menu. Judul grup, menu, dan submenu memakai ukuran teks yang sama (`text-sm`).
 -   **`<x-icon>`** ([resources/views/components/icon.blade.php](resources/views/components/icon.blade.php)) — icon **Material Icons (outlined)**, set yang sama dengan `Icons.*` di Flutter. Tanpa dependency tambahan.
     ```blade
@@ -155,6 +158,8 @@ php artisan storage:link
 npm run build
 ```
 
+Pastikan `.env` berisi `APP_TIMEZONE=Asia/Jakarta`, supaya jam pesanan dan jadwal reset poin mengikuti WIB.
+
 ### Menjalankan (setiap kali)
 
 ```powershell
@@ -163,7 +168,10 @@ php artisan serve --host=127.0.0.1 --port=8000
 
 Buka **http://127.0.0.1:8000/login**. Biarkan terminal ini tetap terbuka — employee/customer app memanggil API di `http://127.0.0.1:8000/api`.
 
-Opsional, saat mengedit Blade/CSS: jalankan `npm run dev` di terminal kedua untuk hot reload. Ini **bukan** pengganti `php artisan serve`.
+Opsional:
+
+-   Saat mengedit Blade/CSS: jalankan `npm run dev` di terminal kedua untuk hot reload. Ini **bukan** pengganti `php artisan serve`.
+-   Supaya tugas otomatis (pembatalan order kedaluwarsa, reset poin tahunan) ikut jalan: `php artisan schedule:work` di terminal lain. Lihat [Scheduler](#scheduler-tugas-otomatis).
 
 Cek API hidup:
 
@@ -185,22 +193,42 @@ flutter run -d chrome --web-port 8080 --dart-define=API_BASE_URL=http://127.0.0.
 
 Detail lain (emulator Android, device fisik) ada di README `cofflow-employee`.
 
+### Backup database (SQLite)
+
+Sebelum menjalankan migration yang mengubah tabel, salin dulu file database. Matikan `php artisan serve` sebelum menyalin.
+
+```powershell
+New-Item "$env:USERPROFILE\Documents\Backup Cofflow" -ItemType Directory -Force
+Copy-Item database\database.sqlite "$env:USERPROFILE\Documents\Backup Cofflow\database-backup.sqlite"
+```
+
+Mengembalikan:
+
+```powershell
+Copy-Item "$env:USERPROFILE\Documents\Backup Cofflow\database-backup.sqlite" database\database.sqlite -Force
+```
+
+Simpan backup di luar folder project supaya tidak ikut ter-commit.
+
 ### Troubleshooting
 
-| Gejala                                                                        | Penyebab                                                  | Solusi                                                                                                                    |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`       | PHP lokal lebih lama (mis. XAMPP 8.2)                     | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
-| `'php' is not recognized`                                                     | PHP tidak ada di PATH                                     | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
-| `Class "...ServiceProvider" not found`                                        | `vendor/` tidak sinkron dengan `composer.lock`            | `composer install`, lalu `php artisan package:discover`                                                                   |
-| `Vite manifest not found`                                                     | Asset belum di-build                                      | `npm run build`                                                                                                           |
-| Halaman tampil tanpa style setelah ganti CSS                                  | Cache view/asset lama                                     | `npm run build` lalu `php artisan view:clear`                                                                             |
-| Ukuran tombol / panah dropdown sidebar tidak berubah setelah edit `app.css`   | CSS belum di-build ulang, atau browser memakai cache lama | `npm run build`, lalu refresh dengan Ctrl+F5. Kalau ada file `public/hot` tapi `npm run dev` tidak jalan, hapus file itu  |
-| Gambar menu tidak muncul                                                      | Belum ada symlink storage                                 | `php artisan storage:link`                                                                                                |
-| Employee app: `Connection refused` / CORS                                     | Server webadmin belum jalan atau beda port                | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
-| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)               | PHP 8.2 (mis. XAMPP) crash di request ini                 | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
-| Jam pesanan selisih 7 jam                                                     | Timezone belum diset                                      | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
-| `no such column: min_item_price` / tabel poin tidak ada                       | Migration baru belum dijalankan                           | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
-| Setelah update, poin lama tidak sama dengan tier / potongan tier tidak muncul | Migration revisi membership belum dijalankan              | `php artisan migrate` (otomatis menyamakan poin dengan total poin), lalu `php artisan db:seed --class=LoyaltySeeder`      |
+| Gejala                                                                                              | Penyebab                                                      | Solusi                                                                                                                    |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`                             | PHP lokal lebih lama (mis. XAMPP 8.2)                         | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
+| `'php' is not recognized`                                                                           | PHP tidak ada di PATH                                         | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
+| `Class "...ServiceProvider" not found`                                                              | `vendor/` tidak sinkron dengan `composer.lock`                | `composer install`, lalu `php artisan package:discover`                                                                   |
+| `Vite manifest not found`                                                                           | Asset belum di-build                                          | `npm run build`                                                                                                           |
+| Halaman tampil tanpa style setelah ganti CSS                                                        | Cache view/asset lama                                         | `npm run build` lalu `php artisan view:clear`                                                                             |
+| Ukuran tombol / panah dropdown sidebar tidak berubah setelah edit `app.css`                         | CSS belum di-build ulang, atau browser memakai cache lama     | `npm run build`, lalu refresh dengan Ctrl+F5. Kalau ada file `public/hot` tapi `npm run dev` tidak jalan, hapus file itu  |
+| Gambar menu tidak muncul                                                                            | Belum ada symlink storage                                     | `php artisan storage:link`                                                                                                |
+| Employee app: `Connection refused` / CORS                                                           | Server webadmin belum jalan atau beda port                    | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
+| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)                                     | PHP 8.2 (mis. XAMPP) crash di request ini                     | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
+| Jam pesanan selisih 7 jam / reset poin jalan jam 07:05                                              | Timezone belum diset                                          | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
+| `no such column: min_item_price` / tabel poin tidak ada                                             | Migration baru belum dijalankan                               | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
+| `no such table: membership_tiers` / submenu Tier error                                              | Migration tier dinamis belum dijalankan                       | Backup database, lalu `php artisan migrate`                                                                               |
+| Migration `create_membership_tiers` gagal di tengah, lalu `table "membership_tiers" already exists` | Percobaan pertama sempat membuat sebagian tabel sebelum gagal | Kembalikan database dari backup, cek `php artisan migrate:status` (harus _Pending_), lalu `php artisan migrate` lagi      |
+| `Route [admin.membership.tiers.store] not defined`                                                  | Route tier belum ditambahkan / cache route lama               | Cek blok route membership di `routes/web.php`, lalu `php artisan route:clear`                                             |
+| Poin tidak direset di awal tahun                                                                    | Scheduler tidak jalan, atau toggle reset dimatikan            | Jalankan scheduler (lihat [Scheduler](#scheduler-tugas-otomatis)) dan cek **Membership → Pengaturan Poin**                |
 
 ### Login Seeded
 
@@ -211,6 +239,45 @@ Detail lain (emulator Android, device fisik) ada di README `cofflow-employee`.
 | `customer@cofflow.test` | `password` | customer |
 
 Plus 5 customer dummy (`cust1@cofflow.test` … `cust5@cofflow.test`).
+
+---
+
+## Scheduler (Tugas Otomatis)
+
+Jadwal didefinisikan di `bootstrap/app.php` (`withSchedule`):
+
+| Perintah               | Jadwal                          | Fungsi                                                                                       |
+| ---------------------- | ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `orders:expire-unpaid` | Setiap menit (`* * * * *`)      | Batalkan order QRIS/VA yang lewat batas bayar dan kembalikan stok                            |
+| `loyalty:reset-yearly` | Setiap hari 00:05 (`5 0 * * *`) | Reset poin semua member ke 0, **hanya sekali per tahun** (pemanggilan pertama di tahun baru) |
+
+`loyalty:reset-yearly` sengaja dicek setiap hari, bukan hanya 1 Januari. Kalau server mati tepat pergantian tahun, reset tetap jalan begitu scheduler hidup lagi. Tahun reset terakhir dicatat di `loyalty_settings.last_reset_year`, jadi tidak akan mereset dua kali di tahun yang sama.
+
+**Development:**
+
+```powershell
+php artisan schedule:work      # biarkan terminal ini terbuka
+php artisan schedule:list      # cek daftar jadwal
+```
+
+**Production** — cukup satu cron yang memanggil scheduler Laravel setiap menit:
+
+-   **VPS Linux:** `crontab -e`, lalu tambahkan
+    ```bash
+    * * * * * cd /var/www/cofflow-webadmin && php artisan schedule:run >> /dev/null 2>&1
+    ```
+-   **Shared hosting (cPanel):** menu _Cron Jobs_, interval _Once Per Minute_, perintah `cd /home/<user>/cofflow-webadmin && php artisan schedule:run`.
+-   **Windows Server:** Task Scheduler, ulangi tiap 1 menit, program `php.exe`, argument `artisan schedule:run`, _Start in_ = folder project.
+-   **Railway / Render / Laravel Cloud:** pakai fitur Cron Job/Scheduler platform dengan perintah `php artisan schedule:run` dan jadwal `* * * * *`.
+
+Format cron 5 kolom: `menit jam tanggal bulan hari-minggu`. `*` berarti "setiap".
+
+Perintah manual:
+
+```powershell
+php artisan loyalty:reset-yearly           # reset hanya kalau tahun ini belum direset
+php artisan loyalty:reset-yearly --force   # paksa reset sekarang (untuk demo/data dummy saja)
+```
 
 ---
 
@@ -229,7 +296,7 @@ Plus 5 customer dummy (`cust1@cofflow.test` … `cust5@cofflow.test`).
     -   Pakai promo code 18% probability
     -   Jam dibobotkan ke 12:00 & 18:00 (peak hour realistic)
 -   **4 diskon** (1 produk untuk Latte, 2 promo code, 1 event Coffee Fest)
--   **Pengaturan poin + potongan tier + benefit** (`LoyaltySeeder`): potongan Bronze 0%, Silver 5%, Gold 10% (hanya diisi kalau ketiganya masih 0), serta benefit contoh: Silver "Prioritas antrean saat ramai" dan Gold "Gratis kue saat ulang tahun". Semua customer mulai dari 0 poin.
+-   **Pengaturan poin + tier contoh + benefit** (`LoyaltySeeder`): tier **Silver** (minimal 50 poin, potongan 5%) dan **Gold** (minimal 150 poin, potongan 10%), hanya dibuat kalau belum ada tier sama sekali. Benefit contoh: Silver "Prioritas antrean saat ramai" dan Gold "Gratis kue saat ulang tahun". Semua customer mulai dari 0 poin (Tierless).
 -   **2 opname stok** (1 approved kemarin, 1 pending hari ini)
 
 Reset & re-seed:
@@ -244,30 +311,33 @@ php artisan migrate:fresh --seed
 
 ```
 app/
-├── Console/Commands/                 # ExpireUnpaidOrders command (scheduler)
+├── Console/Commands/
+│   ├── ExpireUnpaidOrders.php        # orders:expire-unpaid (scheduler, tiap menit)
+│   └── ResetYearlyPoints.php         # loyalty:reset-yearly (scheduler, dicek harian)
 ├── Http/
 │   ├── Controllers/
 │   │   ├── Api/                      # Mobile REST API endpoints
 │   │   │   ├── AuthController        # register, login, logout, me, changePassword, FCM token
 │   │   │   ├── MenuController        # index, show, categories (public)
-│   │   │   ├── OrderController       # store, index, show, paymentStatus, destroy
+│   │   │   ├── OrderController       # store, quote, index, show, paymentStatus, destroy
+│   │   │   ├── LoyaltyController     # summary poin/tier, riwayat poin
 │   │   │   ├── NotificationController# CRUD notifikasi
 │   │   │   ├── WebhookController     # Midtrans webhook handler
 │   │   │   ├── Admin/                # Full admin API (menu, stok, diskon, analytics, staff)
 │   │   │   └── Staff/                # Staff order management + queue
 │   │   └── Web/
-│   │       ├── Admin/                # Web admin Blade controllers
+│   │       ├── Admin/                # Web admin Blade controllers (MembershipController: member, tier, potongan, benefit)
 │   │       └── Auth/                 # Web login
 │   └── Middleware/
 │       ├── CheckRole.php             # API: variadic roles check
 │       └── EnsureAdmin.php           # Web: session-based admin gate
-├── Models/                           # Eloquent models (Menu, Order, BomItem, CondimentBomItem, StockAdjustment, TierBenefit, dll)
+├── Models/                           # Eloquent models (Menu, Order, MembershipTier, TierBenefit, LoyaltySetting, StockAdjustment, dll)
 ├── Observers/
 │   └── OrderObserver.php             # FCM trigger, restore stok saat cancel, award poin saat completed
 ├── Services/
 │   ├── StockService.php              # Validasi + potong stok (Menu BOM + Condiment BOM, with locking), restorasi
 │   ├── DiscountService.php           # Multi-layer discount calc + potongan tier member (batch-optimized)
-│   ├── LoyaltyService.php            # Poin member, tier, benefit, penyesuaian poin
+│   ├── LoyaltyService.php            # Poin member, tier dinamis, benefit, penyesuaian poin, reset tahunan
 │   ├── MidtransService.php           # Payment gateway + webhook verification
 │   ├── FcmService.php                # Push notification + DB persist
 │   ├── ImageUploadService.php        # Upload gambar menu
@@ -276,22 +346,29 @@ app/
 │   └── ApiResponse.php               # Consistent JSON envelope
 └── Providers/
     └── AppServiceProvider.php        # Observer registration
+bootstrap/
+└── app.php                           # Routing, middleware alias, error JSON API, jadwal scheduler
 database/
 ├── factories/                        # Model factories untuk testing
 │   ├── UserFactory.php
 │   ├── MenuCategoryFactory.php
 │   ├── MenuFactory.php
 │   └── OrderFactory.php
-├── migrations/                       # Skema lengkap (~25 file)
+├── migrations/                       # Skema lengkap (~30 file)
 └── seeders/
     ├── DatabaseSeeder.php            # Master + base lookups & seeded users
     ├── DummyDataSeeder.php           # Order + diskon + opname dummy
-    └── LoyaltySeeder.php             # Pengaturan poin, potongan tier, benefit contoh
+    └── LoyaltySeeder.php             # Pengaturan poin, tier contoh (Silver/Gold), benefit contoh
 resources/
 ├── css/app.css                       # Tailwind v4 @theme + button/status classes + dropdown sidebar
 └── views/admin/                      # Blade templates per resource
     ├── layouts/app.blade.php         # Layout utama admin
-    └── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems)
+    ├── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems)
+    └── membership/
+        ├── index.blade.php           # Semua submenu Membership (member, riwayat, tier, pengaturan, reward, benefit)
+        └── partials/
+            ├── tier-fields.blade.php     # Form nama tier + minimal poin
+            └── benefit-fields.blade.php  # Form benefit (pilih tier, judul, keterangan)
 routes/
 ├── api.php                           # REST API (mobile) — 4 tier auth
 └── web.php                           # Admin dashboard (web)
@@ -307,34 +384,39 @@ tests/
     ├── OrderValidationTest.php       # Aturan walk-in, condiment
     ├── StockConcurrencyAndDeductionTest.php # Lock + potong stok Menu/Condiment BOM
     ├── ExpireUnpaidOrdersTest.php    # Auto-cancel order belum bayar + restore stok
-    └── LoyaltyPointsTest.php         # Poin, tier, potongan tier, benefit
+    ├── SupportChatTest.php           # Chat CS customer ↔ admin
+    └── LoyaltyPointsTest.php         # Poin, tier dinamis, potongan tier, benefit, reset tahunan
 ```
 
 ---
 
 ## Database Schema (Ringkas)
 
-| Tabel                                                       | Deskripsi                                                                                              |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `users`                                                     | Akun dengan role (customer/kasir/admin), FCM token, status aktif                                       |
-| `menus` + `menu_categories`                                 | Menu dengan kategori, harga, status aktif                                                              |
-| `condiment_groups` + `condiment_options`                    | Add-on (single/multi select) dengan additional price                                                   |
-| `menu_condiment_groups`                                     | Pivot M:M menu ↔ condiment group                                                                       |
-| `ingredients` + `bom_items`                                 | Bahan baku + Bill of Materials per menu                                                                |
-| `orders` + `order_items` + `order_item_condiments`          | Order dengan items, condiment snapshot, payment info, potongan tier (`member_tier`, `tier_discount`)   |
-| `order_status_logs`                                         | Timeline perubahan status order                                                                        |
-| `product_discounts` / `promo_codes` / `event_discounts`     | 3 jenis diskon                                                                                         |
-| `notifications`                                             | In-app notification per user                                                                           |
-| `stock_opnames` + `stock_opname_items`                      | Opname stok per shift                                                                                  |
-| `stock_adjustments`                                         | Riwayat mutasi stok (audit)                                                                            |
-| `condiment_bom_items`                                       | BOM per condiment option                                                                               |
-| `loyalty_settings` / `point_transactions` / `tier_benefits` | Program poin member: pengaturan poin + potongan % per tier, riwayat poin, benefit per tier             |
-| `point_rewards` / `user_vouchers`                           | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka |
+| Tabel                                                   | Deskripsi                                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `users`                                                 | Akun dengan role (customer/kasir/admin), FCM token, status aktif, poin member (`lifetime_points`, disalin ke `points_balance`) |
+| `menus` + `menu_categories`                             | Menu dengan kategori, harga, status aktif, poin per item (opsional)                                                            |
+| `condiment_groups` + `condiment_options`                | Add-on (single/multi select) dengan additional price                                                                           |
+| `menu_condiment_groups`                                 | Pivot M:M menu ↔ condiment group                                                                                               |
+| `ingredients` + `bom_items`                             | Bahan baku + Bill of Materials per menu                                                                                        |
+| `orders` + `order_items` + `order_item_condiments`      | Order dengan items, condiment snapshot, payment info, poin, potongan tier (`member_tier` = nama tier, `tier_discount`)         |
+| `order_status_logs`                                     | Timeline perubahan status order                                                                                                |
+| `product_discounts` / `promo_codes` / `event_discounts` | 3 jenis diskon                                                                                                                 |
+| `notifications`                                         | In-app notification per user                                                                                                   |
+| `stock_opnames` + `stock_opname_items`                  | Opname stok per shift                                                                                                          |
+| `stock_adjustments`                                     | Riwayat mutasi stok (audit)                                                                                                    |
+| `condiment_bom_items`                                   | BOM per condiment option                                                                                                       |
+| `loyalty_settings`                                      | Pengaturan poin: aktif/nonaktif, harga minimal per poin, label tanpa tier, toggle reset tahunan, tahun reset terakhir          |
+| `membership_tiers`                                      | Tier buatan admin: nama (unik), minimal poin (unik, ≥ 0), potongan %                                                           |
+| `tier_benefits`                                         | Benefit per tier (`membership_tier_id`, ikut terhapus saat tiernya dihapus)                                                    |
+| `point_transactions`                                    | Riwayat poin: `earn`, `adjust`, `reset`, `redeem` (data lama)                                                                  |
+| `point_rewards` / `user_vouchers`                       | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka                         |
 
 ### Catatan Arsitektur
 
--   **Business logic dibungkus Service**, bukan di Controller. Contoh: `StockService::validateAndDeductForOrder`, `StockService::restoreForOrder`, `StockService::recordAdjustment`, `StockService::applyOpnameAdjustment`, `DiscountService::calculateOrderTotal`.
+-   **Business logic dibungkus Service**, bukan di Controller. Contoh: `StockService::validateAndDeductForOrder`, `StockService::restoreForOrder`, `StockService::recordAdjustment`, `StockService::applyOpnameAdjustment`, `DiscountService::calculateOrderTotal`, `LoyaltyService::tierForOrder`, `LoyaltyService::resetYearly`.
 -   **OrderController** memotong stok (Menu BOM + Condiment BOM) di dalam transaksi setelah order item dibuat. **OrderObserver** menangani restore stok saat cancel (termasuk melepas voucher lama pada pesanan lama), award poin saat completed, dan FCM. Daftarnya di `AppServiceProvider::boot`.
+-   **Tier tidak disimpan di user**, selalu dihitung dari poin saat itu lewat `LoyaltySetting::tierFor($points)` (tier dengan minimal poin tertinggi yang sudah tercapai). Daftar tier di-cache per request. Karena itu tier langsung ikut berubah saat admin mengubah threshold, saat poin bertambah, dan saat reset tahunan.
 -   **Stock Audit & Concurrency** — setiap mutasi stok mencatat riwayat di `stock_adjustments`. Restorasi stok dilindungi kolom `stock_restored_at` untuk idempoten.
 -   **Discount tidak stack** — saat banyak diskon eligible per item, hanya nilai terbesar yang dipakai.
 -   **Status transitions** divalidasi di `StaffOrderController` API:
@@ -362,13 +444,52 @@ Base URL: `https://{host}/api`. Format response konsisten:
 -   `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`
 -   `POST /auth/fcm-token`
 -   `POST /orders`, `GET /orders`, `GET /orders/{id}`, `GET /orders/{id}/payment-status`
--   `POST /orders/quote` (hitung total, potongan tier member, dan estimasi poin sebelum pesan)
+-   `POST /orders/quote` — hitung total sebelum pesan. Body opsional `order_type` (default `preorder`). Mengembalikan `member_tier`, `tier_discount_percent`, `tier_discount`, `promo_applied` (kode promo yang benar-benar dipakai, atau `null` kalau kalah dari potongan tier), dan `estimated_points`.
 -   `GET /notifications`, `POST /notifications/{id}/read`, `POST /notifications/read-all`
 
 ### Customer (loyalty)
 
--   `GET /loyalty` — poin, tier, `discount_percent` tier saat ini, dan daftar tier beserta `benefits`
--   `GET /loyalty/history` — riwayat poin
+-   `GET /loyalty` — ringkasan member:
+
+    ```json
+    {
+        "points": 250,
+        "tier": "Silver",
+        "has_tier": true,
+        "discount_percent": 5,
+        "next_tier": "Gold",
+        "next_tier_at": 400,
+        "points_to_next_tier": 150,
+        "yearly_reset": true,
+        "points_reset_at": "2027-01-01",
+        "tiers": [
+            {
+                "id": 1,
+                "name": "Silver",
+                "threshold": 200,
+                "discount_percent": 5,
+                "benefits": []
+            },
+            {
+                "id": 2,
+                "name": "Gold",
+                "threshold": 400,
+                "discount_percent": 10,
+                "benefits": [
+                    {
+                        "id": 1,
+                        "title": "Gratis kue saat ulang tahun",
+                        "description": "..."
+                    }
+                ]
+            }
+        ]
+    }
+    ```
+
+    `tier` berisi nama tier, atau label tanpa tier (default `Tierless`) kalau belum mencapai tier mana pun. Hanya benefit aktif yang dikirim.
+
+-   `GET /loyalty/history` — riwayat poin (`earn`, `adjust`, `reset`)
 -   `GET /loyalty/rewards` dan `GET /loyalty/vouchers` — **deprecated**, selalu mengembalikan list kosong
 -   `POST /loyalty/rewards/{id}/redeem` — **deprecated**, mengembalikan 410 (poin tidak bisa ditukar lagi)
 
@@ -388,18 +509,23 @@ Base URL: `https://{host}/api`. Format response konsisten:
 ## Skrip Berguna
 
 ```bash
-php artisan migrate:fresh --seed      # Reset DB + seed dummy
-php artisan route:list                # Daftar routes
-php artisan route:list --name=admin   # Filter admin routes
-php artisan tinker                    # REPL untuk eksplorasi model
-php artisan config:cache              # Cache config untuk production
-php artisan config:clear              # Clear config cache
-php artisan view:clear                # Hapus cache Blade setelah edit view
-npm run build                         # Build production assets (wajib setelah edit app.css)
-npm run dev                           # Vite dev (hot reload)
-php artisan test                      # Jalankan semua test
-php artisan test --testsuite=Unit     # Unit test saja
-php artisan test --testsuite=Feature  # Feature test saja
+php artisan migrate:fresh --seed          # Reset DB + seed dummy
+php artisan migrate:status                # Cek migration yang sudah/belum jalan
+php artisan route:list                    # Daftar routes
+php artisan route:list --name=admin       # Filter admin routes
+php artisan tinker                        # REPL untuk eksplorasi model
+php artisan config:cache                  # Cache config untuk production
+php artisan config:clear                  # Clear config cache
+php artisan route:clear                   # Clear cache route setelah edit routes/web.php
+php artisan view:clear                    # Hapus cache Blade setelah edit view
+php artisan schedule:work                 # Jalankan scheduler (development)
+php artisan schedule:list                 # Daftar jadwal tugas otomatis
+php artisan loyalty:reset-yearly --force  # Paksa reset poin semua member (data dummy saja)
+npm run build                             # Build production assets (wajib setelah edit app.css)
+npm run dev                               # Vite dev (hot reload)
+php artisan test                          # Jalankan semua test
+php artisan test --testsuite=Unit         # Unit test saja
+php artisan test --testsuite=Feature      # Feature test saja
 ```
 
 ---
@@ -414,20 +540,23 @@ php artisan test
 
 > **Prasyarat:** Feature tests membutuhkan database test. Pastikan `phpunit.xml` sudah dikonfigurasi dengan `DB_CONNECTION=sqlite` dan `DB_DATABASE=:memory:` untuk CI, atau gunakan database terpisah.
 
+Total saat ini: **71 test**.
+
 ### Test Coverage
 
-| File                                                 | Jumlah | Tipe      | Cakupan                                                                                                                                            |
-| ---------------------------------------------------- | ------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/Unit/DiscountServiceTest.php`                 | 6      | Unit      | Kalkulasi diskon percentage/fixed, edge cases (zero, exceeds base)                                                                                 |
-| `tests/Unit/QueueServiceTest.php`                    | 3      | Unit (DB) | Queue number: first-of-day, increment, daily reset                                                                                                 |
-| `tests/Feature/AuthApiTest.php`                      | 8      | Feature   | Register (201), login, me, logout dengan token asli, validasi duplicate email/password pendek                                                      |
-| `tests/Feature/MenuApiTest.php`                      | 6      | Feature   | Menu index, show, categories, 404, public access tanpa auth                                                                                        |
-| `tests/Feature/OrderApiTest.php`                     | 8      | Feature   | Create order (cash, 201), auth required, validasi, index own orders, show, payment status                                                          |
-| `tests/Feature/OrderValidationTest.php`              | 4      | Feature   | Walk-in hanya kasir/admin, validasi condiment                                                                                                      |
-| `tests/Feature/StockConcurrencyAndDeductionTest.php` | 3      | Feature   | Lock + potong stok Menu BOM & Condiment BOM                                                                                                        |
-| `tests/Feature/ExpireUnpaidOrdersTest.php`           | 2      | Feature   | Auto-cancel order belum bayar + restore stok                                                                                                       |
-| `tests/Feature/LoyaltyPointsTest.php`                | 16     | Feature   | Poin member, naik tier otomatis, potongan tier (preorder vs walk-in, tier vs kode promo), redeem tidak tersedia, admin kelola potongan dan benefit |
-| `tests/Unit/DiscountValidationTest.php`              | 3      | Unit      | Validasi aturan diskon                                                                                                                             |
+| File                                                 | Jumlah | Tipe      | Cakupan                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------- | ------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/Unit/DiscountServiceTest.php`                 | 6      | Unit      | Kalkulasi diskon percentage/fixed, edge cases (zero, exceeds base)                                                                                                                                                                                                                             |
+| `tests/Unit/DiscountValidationTest.php`              | 3      | Unit      | Validasi aturan diskon                                                                                                                                                                                                                                                                         |
+| `tests/Unit/QueueServiceTest.php`                    | 3      | Unit (DB) | Queue number: first-of-day, increment, daily reset                                                                                                                                                                                                                                             |
+| `tests/Feature/AuthApiTest.php`                      | 8      | Feature   | Register (201), login, me, logout dengan token asli, validasi duplicate email/password pendek                                                                                                                                                                                                  |
+| `tests/Feature/MenuApiTest.php`                      | 6      | Feature   | Menu index, show, categories, 404, public access tanpa auth                                                                                                                                                                                                                                    |
+| `tests/Feature/OrderApiTest.php`                     | 8      | Feature   | Create order (cash, 201), auth required, validasi, index own orders, show, payment status                                                                                                                                                                                                      |
+| `tests/Feature/OrderValidationTest.php`              | 4      | Feature   | Walk-in hanya kasir/admin, validasi condiment                                                                                                                                                                                                                                                  |
+| `tests/Feature/StockConcurrencyAndDeductionTest.php` | 3      | Feature   | Lock + potong stok Menu BOM & Condiment BOM                                                                                                                                                                                                                                                    |
+| `tests/Feature/ExpireUnpaidOrdersTest.php`           | 2      | Feature   | Auto-cancel order belum bayar + restore stok                                                                                                                                                                                                                                                   |
+| `tests/Feature/SupportChatTest.php`                  | 5      | Feature   | Chat CS customer ↔ admin                                                                                                                                                                                                                                                                       |
+| `tests/Feature/LoyaltyPointsTest.php`                | 21     | Feature   | Poin member, tier dinamis sesuai threshold admin, label tanpa tier, validasi threshold (≥ 0, angka bulat, tidak kembar), potongan tier (preorder vs walk-in, tier vs kode promo), benefit per tier di API, penyesuaian poin naik/turun tier, reset tahunan sekali per tahun dan bisa dimatikan |
 
 ### Factories
 
@@ -627,7 +756,7 @@ php artisan tinker
 
 -   `.env`
 -   `storage/app/firebase-credentials.json`
--   `database/database.sqlite`
+-   `database/database.sqlite` dan file backup database (`database/*.sqlite`)
 
 Jangan paste private key / secret di chat, log, atau commit message. Rotate kalau bocor (Firebase: IAM → delete key; Supabase: Settings → API → rotate).
 
@@ -635,37 +764,61 @@ Jangan paste private key / secret di chat, log, atau commit message. Rotate kala
 
 ## Program Poin Member
 
-Poin hanya satu angka dan fungsinya menentukan **tier**. Poin tidak ditukar dengan apa pun. Keuntungan member berupa **potongan harga persen per tier** dan **benefit** yang diatur admin.
+Poin hanya satu angka dan fungsinya menentukan **tier**. Poin tidak ditukar dengan apa pun dan **direset ke 0 setiap awal tahun**. Keuntungan member berupa **potongan harga persen per tier** dan **benefit** yang diatur admin.
 
-Aturan perolehan (diubah di **Membership → Pengaturan Poin** pada sidebar):
+### Perolehan poin (**Membership → Pengaturan Poin**)
 
 -   Hanya pesanan **preorder dari aplikasi customer** yang dapat poin. Walk-in di kasir tidak.
 -   **1 poin per produk** yang harga menunya ≥ **Rp 10.000** (`min_item_price`). Produk di bawah itu 0 poin.
 -   Admin bisa isi **Poin member per item** di form menu untuk mengganti nilai otomatis.
 -   Opsi tambahan (condiment), diskon produk/event, kode promo, dan potongan tier **tidak** mengubah jumlah poin.
 -   Poin masuk saat pesanan berstatus **completed** (sekali saja, dicatat di `points_awarded_at`) dan customer dapat notifikasi. Pesanan yang dibatalkan tidak menambah poin.
+-   Penyesuaian manual admin (plus atau minus, wajib beserta alasan) dilakukan di **Membership → Member**. Poin tidak bisa turun di bawah 0.
 
-Tier:
+### Tier (**Membership → Tier**)
 
--   Tier dihitung dari total poin: Bronze 0, Silver 50, Gold 150 (ambang bisa diubah di Pengaturan Poin).
--   Penyesuaian manual admin (plus atau minus, wajib beserta alasan) mengubah poin dan ikut memengaruhi tier. Poin minus bisa menurunkan tier, dan poin tidak turun di bawah 0.
+-   Tier **dibuat sendiri oleh admin**: nama dan minimal poin. Jumlah tier bebas, boleh juga tidak ada tier sama sekali.
+-   Minimal poin wajib **angka bulat ≥ 0** dan **tidak boleh sama** dengan tier lain. Nama tier juga harus unik.
+-   Customer masuk ke tier dengan **minimal poin tertinggi yang sudah tercapai**. Contoh dengan Silver 200 dan Gold 400:
 
-Potongan per tier (**Membership → Reward Poin** pada sidebar):
+    | Poin customer | Tier     |
+    | ------------- | -------- |
+    | 100           | Tierless |
+    | 250           | Silver   |
+    | 428           | Gold     |
 
--   Admin mengisi persen potongan untuk Bronze, Silver, dan Gold. Isi 0 kalau tier tidak mendapat potongan. Default seeder: 0%, 5%, 10%.
+-   Customer di bawah tier terendah berstatus **Tierless**. Label ini bisa diganti di **Pengaturan Poin** (misalnya "Member Baru").
+-   Tier tidak disimpan di data customer, tapi dihitung dari poin saat itu. Jadi tier langsung ikut berubah saat poin bertambah, saat penyesuaian admin, saat threshold diubah, dan saat reset tahunan.
+-   Customer mendapat notifikasi saat naik tier.
+-   Menghapus tier ikut menghapus benefit tier tersebut.
+
+### Potongan per tier (**Membership → Reward Poin**)
+
+-   Admin mengisi persen potongan (0–100) untuk setiap tier. Tierless selalu 0%. Default seeder: Silver 5%, Gold 10%.
 -   Berlaku hanya untuk pesanan preorder customer ketika program poin aktif.
 -   Dihitung dari subtotal setelah diskon produk/event.
 -   **Tidak digabung** dengan kode promo: sistem memakai potongan yang lebih besar. Jika potongan tier yang menang, kode promo tidak disimpan di pesanan dan `used_count` promo tidak bertambah.
--   Hasilnya disimpan di kolom `member_tier` dan `tier_discount` pada pesanan dan tampil di detail order admin.
+-   Nama tier saat pesan dan nilai potongannya disimpan di kolom `member_tier` dan `tier_discount` pada pesanan, dan tampil di detail order admin.
 
-Benefit tier (**Membership → Benefit** pada sidebar):
+### Benefit tier (**Membership → Benefit**)
 
 -   Teks keuntungan per tier selain potongan harga, misalnya "Gratis kue saat ulang tahun" untuk Gold. Admin bisa tambah, ubah, nonaktifkan, dan hapus.
--   Benefit tampil di aplikasi customer lewat `GET /loyalty`. Pemberiannya dilakukan manual oleh staf.
+-   Benefit aktif tampil di aplikasi customer lewat `GET /loyalty`. Pemberiannya dilakukan manual oleh staf.
 
-Catatan perubahan: fitur tukar poin dan voucher sudah dihapus. Tabel `point_rewards` dan `user_vouchers` dipertahankan agar pesanan lama tetap valid. Endpoint lama `/loyalty/rewards` dan `/loyalty/vouchers` mengembalikan list kosong, dan redeem mengembalikan 410.
+### Reset poin tahunan (**Membership → Pengaturan Poin**)
 
-Tabel: `loyalty_settings`, `point_transactions`, `tier_benefits`, plus kolom poin di `users` dan kolom `member_tier`, `tier_discount` di `orders`. Test: `php artisan test --filter=LoyaltyPointsTest`.
+-   Kalau toggle **Reset poin tiap tahun** aktif, poin semua customer dijadikan 0 di awal tahun. Karena tier mengikuti poin, semua customer kembali Tierless lalu naik lagi sepanjang tahun.
+-   Dijalankan otomatis oleh scheduler (`loyalty:reset-yearly`, dicek setiap hari 00:05 WIB, hanya mereset sekali per tahun). Lihat [Scheduler](#scheduler-tugas-otomatis).
+-   Setiap reset tercatat di **Riwayat Poin** dengan jenis _Reset tahunan_.
+-   Pesanan yang dibuat akhir Desember tapi selesai di Januari dihitung ke poin tahun baru.
+-   Tahun pertama setelah fitur ini dipasang tidak direset. Reset pertama terjadi pada 1 Januari berikutnya.
+
+### Catatan perubahan
+
+-   Tier tetap Bronze/Silver/Gold diganti tier dinamis buatan admin. Saat migrasi, Silver dan Gold lama otomatis menjadi tier awal dengan threshold dan potongan yang sama, Bronze menjadi Tierless, dan benefit lama tetap terpasang di tiernya.
+-   Fitur tukar poin dan voucher sudah dihapus. Tabel `point_rewards` dan `user_vouchers` dipertahankan agar pesanan lama tetap valid. Endpoint lama `/loyalty/rewards` dan `/loyalty/vouchers` mengembalikan list kosong, dan redeem mengembalikan 410.
+
+Tabel: `loyalty_settings`, `membership_tiers`, `tier_benefits`, `point_transactions`, plus kolom poin di `users` dan kolom `member_tier`, `tier_discount` di `orders`. Test: `php artisan test --filter=LoyaltyPointsTest`.
 
 ---
 

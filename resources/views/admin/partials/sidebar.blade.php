@@ -18,6 +18,7 @@ $navItems = [
 'children' => [
 'members' => 'Member',
 'history' => 'Riwayat Poin',
+'tiers' => 'Tier',
 'settings' => 'Pengaturan Poin',
 'reward' => 'Reward Poin',
 'benefit' => 'Benefit',
