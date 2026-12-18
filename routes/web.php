@@ -94,9 +94,10 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::patch('/membership/benefits/{benefit}/toggle', [MembershipController::class, 'toggleBenefit'])->name('membership.benefits.toggle');
     Route::delete('/membership/benefits/{benefit}', [MembershipController::class, 'destroyBenefit'])->name('membership.benefits.destroy');
 
-    // Orders (read-only)
+    // Orders
     Route::get('/orders', [OrderMonitorController::class, 'index'])->name('orders.index');
     Route::get('/orders/{order}', [OrderMonitorController::class, 'show'])->name('orders.show');
+    Route::patch('/orders/{order}/status', [OrderMonitorController::class, 'updateStatus'])->name('orders.status.update');
 
     // Staff
     Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');

@@ -2,21 +2,21 @@
 
 @section('title', 'Order Monitor · Konco Space Admin')
 @section('page_title', 'Order Monitor')
-@section('page_sub', 'Pantau pesanan masuk (read-only)')
+@section('page_sub', 'Pantau pesanan masuk dan ubah statusnya')
 
 @php
-    $statusVariant = [
-        'pending'    => 'is-warning',
-        'processing' => 'is-info',
-        'ready'      => 'is-success',
-        'completed'  => 'is-strong',
-        'cancelled'  => 'is-danger',
-    ];
-    $payVariant = [
-        'paid'     => 'is-success',
-        'unpaid'   => 'is-warning',
-        'refunded' => 'is-danger',
-    ];
+$statusVariant = [
+'pending' => 'is-warning',
+'processing' => 'is-info',
+'ready' => 'is-success',
+'completed' => 'is-strong',
+'cancelled' => 'is-danger',
+];
+$payVariant = [
+'paid' => 'is-success',
+'unpaid' => 'is-warning',
+'refunded' => 'is-danger',
+];
 @endphp
 
 @section('content')
@@ -25,13 +25,13 @@
         <select name="status" class="rounded-lg border border-primary-100 bg-white px-3 py-2 text-sm">
             <option value="">Semua status</option>
             @foreach (['pending','processing','ready','completed','cancelled'] as $s)
-                <option value="{{ $s }}" @selected(request('status') === $s)>{{ ucfirst($s) }}</option>
+            <option value="{{ $s }}" @selected(request('status')===$s)>{{ ucfirst($s) }}</option>
             @endforeach
         </select>
         <select name="type" class="rounded-lg border border-primary-100 bg-white px-3 py-2 text-sm">
             <option value="">Semua tipe</option>
-            <option value="preorder" @selected(request('type')==='preorder')>Preorder</option>
-            <option value="walkin" @selected(request('type')==='walkin')>Walk-in</option>
+            <option value="preorder" @selected(request('type')==='preorder' )>Preorder</option>
+            <option value="walkin" @selected(request('type')==='walkin' )>Walk-in</option>
         </select>
         <input type="date" name="date" value="{{ request('date') }}" class="rounded-lg border border-primary-100 bg-white px-3 py-2 text-sm" />
         <button class="btn-action btn-edit btn-action-lg">Filter</button>
@@ -39,47 +39,47 @@
 
     <div class="bg-white rounded-2xl border border-primary-100 shadow-sm overflow-hidden">
         <div class="overflow-x-auto">
-        <table class="w-full text-sm min-w-[720px]">
-            <thead class="bg-primary-50 text-xs uppercase text-primary">
-                <tr>
-                    <th class="text-left px-4 py-3">#</th>
-                    <th class="text-left px-4 py-3">Pelanggan</th>
-                    <th class="text-left px-4 py-3">Tipe</th>
-                    <th class="text-right px-4 py-3">Total</th>
-                    <th class="text-center px-4 py-3">Status</th>
-                    <th class="text-center px-4 py-3">Bayar</th>
-                    <th class="text-left px-4 py-3">Waktu</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-primary-100">
-                @forelse ($orders as $o)
+            <table class="w-full text-sm min-w-[720px]">
+                <thead class="bg-primary-50 text-xs uppercase text-primary">
+                    <tr>
+                        <th class="text-left px-4 py-3">#</th>
+                        <th class="text-left px-4 py-3">Pelanggan</th>
+                        <th class="text-left px-4 py-3">Tipe</th>
+                        <th class="text-right px-4 py-3">Total</th>
+                        <th class="text-center px-4 py-3">Status</th>
+                        <th class="text-center px-4 py-3">Bayar</th>
+                        <th class="text-left px-4 py-3">Waktu</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-primary-100">
+                    @forelse ($orders as $o)
                     <tr>
                         <td class="px-4 py-3 font-medium text-primary" title="ID: #{{ $o->id }}">#{{ str_pad((string) ($o->queue_number ?? $o->id), 3, '0', STR_PAD_LEFT) }}</td>
                         <td class="px-4 py-3">{{ $o->user?->name ?? 'Walk-in' }}</td>
                         <td class="px-4 py-3 text-xs uppercase tracking-wide text-gray-500">{{ $o->order_type }}</td>
                         <td class="px-4 py-3 text-right">Rp {{ number_format((float) $o->total, 0, ',', '.') }}</td>
                         <td class="px-4 py-3 text-center">
-                            <span class="status-pill {{ $statusVariant[$o->status] ?? 'is-muted' }}">{{ $o->status }}</span>
+                            <span class="status-pill {{ $statusVariant[$o->status] ?? 'is-muted' }}">{{ ucfirst($o->status) }}</span>
                         </td>
                         <td class="px-4 py-3 text-center">
                             <span class="status-pill {{ $payVariant[$o->payment_status] ?? 'is-muted' }}">{{ $o->payment_status }}</span>
                         </td>
                         <td class="px-4 py-3 text-xs text-gray-500">{{ $o->created_at->format('d/m H:i') }}</td>
                         <td class="px-4 py-3 text-right">
-                            <a href="{{ route('admin.orders.show', $o) }}" class="text-xs text-accent-dark hover:underline">Detail</a>
+                            <a href="{{ route('admin.orders.show', $o) }}" class="btn-action btn-info">Detail</a>
                         </td>
                     </tr>
-                @empty
+                    @empty
                     <tr>
                         <td colspan="8" class="px-4 py-12 text-center text-sm text-gray-500">
                             <x-icon name="receipt_long" class="mx-auto h-10 w-10 text-gray-300 mb-2" />
                             Tidak ada order untuk filter ini
                         </td>
                     </tr>
-                @endforelse
-            </tbody>
-        </table>
+                    @endforelse
+                </tbody>
+            </table>
         </div>
     </div>
     <div>{{ $orders->links() }}</div>

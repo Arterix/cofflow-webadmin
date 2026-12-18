@@ -45,9 +45,9 @@
             @else
             <ul class="space-y-2">
                 @foreach ($order->statusLogs as $log)
-                <li class="text-sm flex justify-between border-l-2 border-accent pl-3">
-                    <span><span class="font-medium text-primary">{{ $log->status }}</span> @if ($log->notes) <span class="text-gray-500">— {{ $log->notes }}</span> @endif</span>
-                    <span class="text-xs text-gray-500">{{ $log->changedBy?->name }} · {{ $log->created_at->format('d/m H:i') }}</span>
+                <li class="text-sm flex justify-between items-center gap-3 border-l-2 border-accent pl-3">
+                    <span><span class="status-pill {{ $statusVariants[$log->status] ?? 'is-muted' }}">{{ $statusLabels[$log->status] ?? $log->status }}</span> @if ($log->notes) <span class="text-gray-500">— {{ $log->notes }}</span> @endif</span>
+                    <span class="text-xs text-gray-500 whitespace-nowrap">{{ $log->changedBy?->name }} · {{ $log->created_at->format('d/m H:i') }}</span>
                 </li>
                 @endforeach
             </ul>
@@ -56,13 +56,15 @@
     </div>
 
     <div class="space-y-4">
+        @include('admin.orders.partials.status-form')
+
         <div class="bg-white rounded-2xl border border-primary-100 p-5 shadow-sm space-y-2 text-sm">
             <h2 class="font-display font-semibold text-primary mb-2">Info</h2>
             <div class="flex justify-between"><span class="text-gray-500">Pelanggan</span><span>{{ $order->user?->name ?? 'Walk-in' }}</span></div>
             <div class="flex justify-between"><span class="text-gray-500">Kasir</span><span>{{ $order->cashier?->name ?? '-' }}</span></div>
             <div class="flex justify-between"><span class="text-gray-500">Tipe</span><span>{{ $order->order_type }}</span></div>
             <div class="flex justify-between"><span class="text-gray-500">Antrian</span><span>#{{ str_pad((string) ($order->queue_number ?? $order->id), 3, '0', STR_PAD_LEFT) }}</span></div>
-            <div class="flex justify-between"><span class="text-gray-500">Status</span><span>{{ $order->status }}</span></div>
+            <div class="flex justify-between items-center"><span class="text-gray-500">Status</span><span class="status-pill {{ $statusVariants[$order->status] ?? 'is-muted' }}">{{ $statusLabels[$order->status] ?? $order->status }}</span></div>
             <div class="flex justify-between"><span class="text-gray-500">Bayar</span><span>{{ $order->payment_method }} · {{ $order->payment_status }}</span></div>
             @if ($order->promo_code)
             <div class="flex justify-between"><span class="text-gray-500">Kode promo</span><span class="font-mono">{{ $order->promo_code }}</span></div>
@@ -88,7 +90,8 @@
             <div class="pt-2 italic text-gray-500">"{{ $order->notes }}"</div>
             @endif
         </div>
-        <a href="{{ route('admin.orders.index') }}" class="block text-center text-sm text-gray-500 hover:text-primary">← Kembali ke daftar</a>
+
+        <a href="{{ route('admin.orders.index') }}" class="btn-action btn-info btn-action-lg btn-action-block">← Kembali ke daftar</a>
     </div>
 </div>
 @endsection
