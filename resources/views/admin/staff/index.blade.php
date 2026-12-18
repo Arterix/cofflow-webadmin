@@ -8,19 +8,19 @@
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
     <div class="lg:col-span-2 bg-white rounded-2xl border border-primary-100 shadow-sm overflow-hidden">
         <div class="overflow-x-auto">
-        <table class="w-full text-sm min-w-[720px]">
-            <thead class="bg-primary-50 text-xs uppercase text-primary">
-                <tr>
-                    <th class="text-left px-4 py-3">Nama</th>
-                    <th class="text-left px-4 py-3">Email</th>
-                    <th class="text-left px-4 py-3">Telepon</th>
-                    <th class="text-center px-4 py-3">Role</th>
-                    <th class="text-center px-4 py-3">Status</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-primary-100">
-                @foreach ($staff as $s)
+            <table class="w-full text-sm min-w-[720px]">
+                <thead class="bg-primary-50 text-xs uppercase text-primary">
+                    <tr>
+                        <th class="text-left px-4 py-3">Nama</th>
+                        <th class="text-left px-4 py-3">Email</th>
+                        <th class="text-left px-4 py-3">Telepon</th>
+                        <th class="text-center px-4 py-3">Role</th>
+                        <th class="text-center px-4 py-3">Status</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-primary-100">
+                    @foreach ($staff as $s)
                     <tr>
                         <td class="px-4 py-3 font-medium text-primary">{{ $s->name }}</td>
                         <td class="px-4 py-3 text-gray-600 text-xs">{{ $s->email }}</td>
@@ -30,43 +30,48 @@
                         </td>
                         <td class="px-4 py-3 text-center">
                             @if ($s->is_active)
-                                <span class="status-pill is-success">Aktif</span>
+                            <span class="status-pill is-success">Aktif</span>
                             @else
-                                <span class="status-pill is-muted">Nonaktif</span>
+                            <span class="status-pill is-muted">Nonaktif</span>
                             @endif
                         </td>
                         <td class="px-4 py-3 text-right">
                             <div class="table-actions">
-                            <details class="js-popover relative">
-                                <summary class="btn-action btn-edit cursor-pointer list-none">Edit</summary>
-                                <form method="POST" action="{{ route('admin.staff.update', $s) }}" class="absolute left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-primary-100 rounded-lg p-3 w-64 space-y-2 shadow-lg">
-                                    @csrf @method('PUT')
-                                    <input name="name" value="{{ $s->name }}" required class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
-                                    <input name="phone" value="{{ $s->phone }}" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
-                                    <select name="role" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm">
-                                        <option value="kasir" @selected($s->role==='kasir')>kasir</option>
-                                        <option value="admin" @selected($s->role==='admin')>admin</option>
-                                    </select>
-                                    <button class="btn-action btn-edit btn-action-block">Simpan</button>
-                                </form>
-                            </details>
+                                <details class="js-popover relative">
+                                    <summary class="btn-action btn-edit cursor-pointer list-none">Edit</summary>
+                                    <form method="POST" action="{{ route('admin.staff.update', $s) }}" class="absolute left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-primary-100 rounded-lg p-3 w-64 space-y-2 shadow-lg">
+                                        @csrf @method('PUT')
+                                        <input name="name" value="{{ $s->name }}" required class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
+                                        <input name="phone" value="{{ $s->phone }}" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm" />
+                                        <select name="role" class="w-full rounded-md border border-primary-100 px-2 py-1 text-sm">
+                                            <option value="kasir" @selected($s->role==='kasir')>kasir</option>
+                                            <option value="admin" @selected($s->role==='admin')>admin</option>
+                                        </select>
+                                        <button class="btn-action btn-edit btn-action-block">Simpan</button>
+                                    </form>
+                                </details>
 
-                            @if ($s->id !== auth()->id())
+                                @if ($s->id !== auth()->id())
                                 <form method="POST" action="{{ route('admin.staff.toggle', $s) }}" class="inline">
                                     @csrf @method('PATCH')
-                                    <button class="btn-action {{ $s->is_active ? 'btn-delete' : 'btn-add' }}">
+                                    <button class="btn-action {{ $s->is_active ? 'btn-info' : 'btn-add' }}">
                                         {{ $s->is_active ? 'Nonaktifkan' : 'Aktifkan' }}
                                     </button>
                                 </form>
-                            @else
-                                <button disabled class="px-2.5 py-1.5 rounded-md text-xs bg-gray-100 text-gray-400 cursor-not-allowed">Diri sendiri</button>
-                            @endif
+                                <form method="POST" action="{{ route('admin.staff.destroy', $s) }}" class="inline"
+                                    onsubmit="return confirm('Hapus pegawai {{ addslashes($s->name) }}? Akun tidak bisa login lagi. Riwayat pesanan dan stok yang dibuatnya tetap tersimpan.')">
+                                    @csrf @method('DELETE')
+                                    <button class="btn-action btn-delete">Hapus</button>
+                                </form>
+                                @else
+                                <span class="btn-action bg-gray-100 text-gray-400 cursor-not-allowed">Akun Anda</span>
+                                @endif
                             </div>
                         </td>
                     </tr>
-                @endforeach
-            </tbody>
-        </table>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
     </div>
 

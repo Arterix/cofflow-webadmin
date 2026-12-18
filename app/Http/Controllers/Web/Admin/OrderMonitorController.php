@@ -5,23 +5,19 @@ namespace App\Http\Controllers\Web\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\OrderStatusLog;
+use App\Services\FcmService;
+use App\Services\LoyaltyService;
+use App\Services\StockService;
+use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class OrderMonitorController extends Controller
 {
-    /**
-     * Alur status yang boleh (sama dengan aplikasi kasir).
-     * completed dan cancelled adalah status akhir, tidak bisa diubah lagi.
-     */
-    public const TRANSITIONS = [
-        'pending' => ['processing', 'cancelled'],
-        'processing' => ['ready', 'cancelled'],
-        'ready' => ['completed'],
-    ];
-
     /** Nama status sama dengan filter dan badge di Order Monitor. */
     public const STATUS_LABELS = [
         'pending' => 'Pending',
@@ -40,6 +36,12 @@ class OrderMonitorController extends Controller
         'cancelled' => 'is-danger',
     ];
 
+    public function __construct(
+        protected StockService $stock,
+        protected LoyaltyService $loyalty,
+        protected FcmService $fcm,
+    ) {}
+
     public function index(Request $request): View
     {
         $orders = Order::with(['user', 'items.menu'])
@@ -57,17 +59,21 @@ class OrderMonitorController extends Controller
     {
         $order->load(['user', 'cashier', 'items.menu', 'items.condiments', 'statusLogs.changedBy']);
 
-        $nextStatuses = self::TRANSITIONS[$order->status] ?? [];
         $statusLabels = self::STATUS_LABELS;
         $statusVariants = self::STATUS_VARIANTS;
 
-        return view('admin.orders.show', compact('order', 'nextStatuses', 'statusLabels', 'statusVariants'));
+        return view('admin.orders.show', compact('order', 'statusLabels', 'statusVariants'));
     }
 
     /**
      * Ubah status pesanan dari web admin (khusus akun admin).
-     * Efek samping (kembalikan stok saat dibatalkan, poin saat selesai, notifikasi)
-     * dijalankan otomatis oleh OrderObserver.
+     *
+     * Admin boleh memindah ke status mana pun, termasuk mundur, untuk mengoreksi
+     * salah pencet kasir. Efek sampingnya disesuaikan:
+     * - ke Cancelled            : stok dikembalikan (OrderObserver)
+     * - dari Cancelled ke lain  : stok dipotong lagi; ditolak kalau stok tidak cukup
+     * - ke Completed            : poin member diberikan (OrderObserver)
+     * - dari Completed ke lain  : poin yang sudah masuk ditarik kembali
      */
     public function updateStatus(Request $request, Order $order): RedirectResponse
     {
@@ -81,35 +87,58 @@ class OrderMonitorController extends Controller
             'status.in' => 'Status tidak dikenal.',
         ]);
 
-        $error = DB::transaction(function () use ($order, $data, $request) {
-            // Kunci baris supaya tidak bentrok dengan kasir yang mengubah status bersamaan.
-            $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
-            $allowed = self::TRANSITIONS[$locked->status] ?? [];
+        $new = $data['status'];
+        $admin = $request->user();
+        $criticals = [];
 
-            if (! in_array($data['status'], $allowed, true)) {
-                $from = self::STATUS_LABELS[$locked->status] ?? $locked->status;
-                $to = self::STATUS_LABELS[$data['status']] ?? $data['status'];
+        try {
+            DB::transaction(function () use ($order, $new, $data, $admin, &$criticals) {
+                // Kunci baris supaya tidak bentrok dengan kasir yang mengubah status bersamaan.
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $old = $locked->status;
 
-                return "Status tidak bisa diubah dari {$from} ke {$to}.";
+                if ($old === $new) {
+                    throw new DomainException('Status pesanan sudah ' . self::STATUS_LABELS[$new] . '.');
+                }
+
+                // Pulihkan pesanan yang dibatalkan: potong stok lagi kalau sebelumnya sudah dikembalikan.
+                if ($old === 'cancelled' && $locked->stock_restored_at !== null) {
+                    $criticals = $this->stock->validateAndDeductForOrder($locked->load('items.condiments'));
+                    $locked->forceFill(['stock_restored_at' => null])->saveQuietly();
+                }
+
+                // Batal selesai: tarik kembali poin yang sudah masuk ke customer.
+                if ($old === 'completed') {
+                    $this->loyalty->revokeForOrder($locked, $admin);
+                }
+
+                $locked->update(['status' => $new]);
+
+                OrderStatusLog::create([
+                    'order_id' => $locked->id,
+                    'status' => $new,
+                    'changed_by' => $admin->id,
+                    'notes' => $data['notes'] ?? 'Diubah dari web admin (' . self::STATUS_LABELS[$old] . ' → ' . self::STATUS_LABELS[$new] . ')',
+                ]);
+            });
+        } catch (DomainException $e) {
+            return back()->withErrors(['status' => $e->getMessage()]);
+        } catch (ValidationException $e) {
+            // Dari StockService: stok bahan tidak cukup untuk memulihkan pesanan.
+            $reason = collect($e->errors())->flatten()->first() ?? 'Stok tidak mencukupi.';
+
+            return back()->withErrors(['status' => 'Pesanan tidak bisa dipulihkan. ' . $reason]);
+        }
+
+        foreach ($criticals as $ingredient) {
+            try {
+                $this->fcm->sendStockCriticalAlert($ingredient);
+            } catch (Throwable) {
+                // notifikasi stok kritis bersifat tambahan, jangan gagalkan perubahan status
             }
-
-            $locked->update(['status' => $data['status']]);
-
-            OrderStatusLog::create([
-                'order_id' => $locked->id,
-                'status' => $data['status'],
-                'changed_by' => $request->user()->id,
-                'notes' => $data['notes'] ?? 'Diubah dari web admin',
-            ]);
-
-            return null;
-        });
-
-        if ($error) {
-            return back()->withErrors(['status' => $error]);
         }
 
         return redirect()->route('admin.orders.show', $order)
-            ->with('status', 'Status pesanan diubah menjadi ' . self::STATUS_LABELS[$data['status']]);
+            ->with('status', 'Status pesanan diubah menjadi ' . self::STATUS_LABELS[$new]);
     }
 }

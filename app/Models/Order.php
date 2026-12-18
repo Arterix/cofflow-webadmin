@@ -69,7 +69,7 @@ class Order extends Model
 
     public function cashier(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'cashier_id');
+        return $this->belongsTo(User::class, 'cashier_id')->withTrashed();
     }
 
     public function items(): HasMany

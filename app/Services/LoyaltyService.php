@@ -221,6 +221,44 @@ class LoyaltyService
     }
 
     /**
+     * Tarik kembali poin pesanan yang sudah diberikan, dipakai saat admin mengubah
+     * pesanan Completed ke status lain. Pesanan bisa mendapat poin lagi kalau
+     * nanti di-Completed-kan ulang. Poin customer tidak turun di bawah 0.
+     */
+    public function revokeForOrder(Order $order, ?User $admin = null): void
+    {
+        DB::transaction(function () use ($order, $admin) {
+            $locked = Order::whereKey($order->id)->lockForUpdate()->first();
+            if (! $locked || $locked->points_awarded_at === null) {
+                return;
+            }
+
+            $points = (int) $locked->points_earned;
+            $user = $locked->user_id ? User::whereKey($locked->user_id)->lockForUpdate()->first() : null;
+
+            if ($points > 0 && $user) {
+                $applied = min($points, (int) $user->lifetime_points);
+                $user->lifetime_points -= $applied;
+                $user->points_balance = $user->lifetime_points;
+                $user->save();
+
+                PointTransaction::create([
+                    'user_id' => $user->id,
+                    'type' => 'adjust',
+                    'points' => -$applied,
+                    'balance_after' => $user->lifetime_points,
+                    'description' => "Koreksi: pesanan #{$locked->id} tidak jadi selesai",
+                    'order_id' => $locked->id,
+                    'created_by' => $admin?->id,
+                ]);
+            }
+
+            $locked->forceFill(['points_earned' => 0, 'points_awarded_at' => null])->saveQuietly();
+            $order->forceFill(['points_earned' => 0, 'points_awarded_at' => null]);
+        });
+    }
+
+    /**
      * Reset poin semua customer ke 0 sekali per tahun (dipanggil scheduler tiap hari, jalan sekali per tahun).
      * Mengembalikan jumlah member yang direset, atau null jika tidak dijalankan.
      */

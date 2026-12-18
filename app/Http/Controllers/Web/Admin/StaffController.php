@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class StaffController extends Controller
@@ -55,5 +57,35 @@ class StaffController extends Controller
             $staff->tokens()->delete();
         }
         return back()->with('status', 'Status pegawai diubah');
+    }
+
+    /**
+     * Hapus pegawai (soft delete). Akun langsung tidak bisa login dan hilang dari daftar,
+     * tetapi riwayat yang dibuatnya (pesanan, status, stok, opname, chat) tetap utuh
+     * dan tetap menampilkan namanya. Email dibebaskan supaya bisa dipakai akun baru.
+     */
+    public function destroy(Request $request, User $staff): RedirectResponse
+    {
+        abort_unless(in_array($staff->role, ['kasir', 'admin'], true), 404);
+
+        if ($staff->id === $request->user()->id) {
+            return back()->withErrors(['name' => 'Tidak dapat menghapus akun sendiri']);
+        }
+
+        $name = $staff->name;
+
+        DB::transaction(function () use ($staff) {
+            $staff->tokens()->delete();
+
+            $staff->forceFill([
+                'email' => Str::limit('deleted-' . $staff->id . '-' . $staff->email, 250, ''),
+                'is_active' => false,
+                'fcm_token' => null,
+            ])->save();
+
+            $staff->delete();
+        });
+
+        return back()->with('status', "Pegawai {$name} dihapus");
     }
 }

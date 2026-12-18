@@ -33,6 +33,6 @@ class StockAdjustment extends Model
 
     public function adjustedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'adjusted_by');
+        return $this->belongsTo(User::class, 'adjusted_by')->withTrashed();
     }
 }
