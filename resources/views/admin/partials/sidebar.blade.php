@@ -27,6 +27,7 @@ $navItems = [
 ['section' => 'Sistem', 'route' => 'admin.staff.index', 'match' => 'admin.staff.*', 'label' => 'Pegawai', 'icon' => 'groups'],
 ['section' => 'Sistem', 'route' => 'admin.report.index', 'match' => 'admin.report.*', 'label' => 'Laporan', 'icon' => 'assessment'],
 ['section' => 'Sistem', 'route' => 'admin.support.index', 'match' => 'admin.support.*', 'label' => 'Chat CS', 'icon' => 'support_agent'],
+['section' => 'Sistem', 'route' => 'admin.help.index', 'match' => 'admin.help.*', 'label' => 'Info Toko & FAQ', 'icon' => 'help'],
 ];
 $closeOnMobile = "if(window.innerWidth<768)window.closeSidebar&&window.closeSidebar()";
     @endphp

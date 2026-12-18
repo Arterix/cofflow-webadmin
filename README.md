@@ -22,8 +22,14 @@ Stack: **Laravel 13**, **PHP 8.4**, **Tailwind CSS v4**, **Vite**, **PostgreSQL/
 -   **Opname Stok** — kasir/admin catat stok fisik end-of-shift, admin review & approve untuk menyesuaikan `current_stock`. Variance tracking + reason code.
 -   **Diskon** — 3 jenis: per-produk, kode promo, dan event discount (multi-menu), masing-masing diakses lewat dropdown **Diskon** di sidebar. Potongan khusus member per tier diatur di halaman Membership.
 -   **Membership & Poin** — member customer mendapat poin dari pesanan aplikasi customer (lihat [Program Poin Member](#program-poin-member)). Poin hanya menjadi indikator tier, tidak ditukar, dan **direset ke 0 setiap awal tahun** (bisa dimatikan). **Tier dibuat sendiri oleh admin** (nama + minimal poin), customer yang belum mencapai tier mana pun berstatus _Tierless_. Dropdown **Membership** di sidebar berisi 6 submenu: Member, Riwayat Poin, Tier, Pengaturan Poin, Reward Poin (potongan % per tier), dan Benefit (keuntungan tiap tier).
+<<<<<<< HEAD
 -   **Order Monitor** — daftar order dengan filter status/tipe/tanggal. Tampilan terurut per hari secara kronologis (`DATE(created_at) ASC, queue_number ASC`) dengan format nomor antrean 3 digit (`#001`, `#002`, dst.) yang mereset setiap pergantian hari. **Admin bisa mengubah status pesanan ke status mana pun**, termasuk mundur, untuk mengoreksi salah pencet kasir; stok dan poin ikut disesuaikan otomatis (lihat [Ubah Status Pesanan](#ubah-status-pesanan-web-admin)).
 -   **Pegawai** — kelola akun kasir/admin: tambah, edit, aktif/nonaktif, dan **hapus** (soft delete, riwayat tetap utuh; lihat [Hapus Pegawai](#hapus-pegawai)).
+=======
+-   **Order Monitor** — daftar order dengan filter status/tipe/tanggal. Tampilan terurut per hari secara kronologis (`DATE(created_at) ASC, queue_number ASC`) dengan format nomor antrean 3 digit (`#001`, `#002`, dst.) yang mereset setiap pergantian hari. **Admin bisa mengubah status pesanan** dari halaman detail (lihat [Ubah Status Pesanan](#ubah-status-pesanan-web-admin)).
+-   **Info Toko & FAQ** — kontak toko, jam buka, dan pertanyaan umum yang tampil di halaman Bantuan aplikasi customer. Kontak yang dikosongkan tidak ditampilkan.
+-   **Pegawai** — kelola akun kasir/admin, aktif/nonaktif.
+>>>>>>> 602986c578dcb0d09e326f95c3b26733d07d7ea5
 -   **Laporan** — laporan rentang tanggal: total order, revenue, per metode bayar, top 10 menu.
 -   **Push Notification** — FCM alerts ke kasir/admin saat order baru, stok kritis, status berubah; ke customer saat status pesanan berubah, poin bertambah, dan naik tier.
 -   **Payment Gateway** — integrasi Midtrans (QRIS + Virtual Account) dengan webhook signature verification.
@@ -374,13 +380,19 @@ app/
 │   │   │   ├── LoyaltyController     # summary poin/tier, riwayat poin
 │   │   │   ├── NotificationController# CRUD notifikasi
 │   │   │   ├── WebhookController     # Midtrans webhook handler
+│   │   │   ├── AppInfoController     # info toko + FAQ untuk halaman Bantuan (public)
 │   │   │   ├── Admin/                # Full admin API (menu, stok, diskon, analytics, staff)
 │   │   │   └── Staff/                # Staff order management + queue (alur status maju)
 │   │   └── Web/
 │   │       ├── Admin/                # Web admin Blade controllers
 │   │       │   ├── MembershipController   # member, tier, potongan, benefit
+<<<<<<< HEAD
 │   │       │   ├── OrderMonitorController # daftar & detail order, ubah status bebas (khusus admin)
 │   │       │   └── StaffController        # pegawai: tambah, edit, aktif/nonaktif, hapus (soft delete)
+=======
+│   │       │   ├── HelpController         # info toko & FAQ halaman Bantuan
+│   │       │   └── OrderMonitorController # daftar & detail order, ubah status (khusus admin)
+>>>>>>> 602986c578dcb0d09e326f95c3b26733d07d7ea5
 │   │       └── Auth/                 # Web login
 │   └── Middleware/
 │       ├── CheckRole.php             # API: variadic roles check
@@ -418,6 +430,7 @@ resources/
 └── views/admin/                      # Blade templates per resource
     ├── layouts/app.blade.php         # Layout utama admin
     ├── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems)
+    ├── help/index.blade.php          # Form info toko + kelola FAQ
     ├── membership/
     │   ├── index.blade.php           # Semua submenu Membership (member, riwayat, tier, pengaturan, reward, benefit)
     │   └── partials/
@@ -448,6 +461,7 @@ tests/
     ├── StockConcurrencyAndDeductionTest.php # Lock + potong stok Menu/Condiment BOM
     ├── ExpireUnpaidOrdersTest.php    # Auto-cancel order belum bayar + restore stok
     ├── SupportChatTest.php           # Chat CS customer ↔ admin
+    ├── AppInfoTest.php               # Info toko & FAQ untuk halaman Bantuan
     └── LoyaltyPointsTest.php         # Poin, tier dinamis, potongan tier, benefit, reset tahunan
 ```
 
@@ -455,6 +469,7 @@ tests/
 
 ## Database Schema (Ringkas)
 
+<<<<<<< HEAD
 | Tabel                                                   | Deskripsi                                                                                                                                                          |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `users`                                                 | Akun dengan role (customer/kasir/admin), FCM token, status aktif, poin member (`lifetime_points`, disalin ke `points_balance`), `deleted_at` (soft delete pegawai) |
@@ -474,6 +489,29 @@ tests/
 | `tier_benefits`                                         | Benefit per tier (`membership_tier_id`, ikut terhapus saat tiernya dihapus)                                                                                        |
 | `point_transactions`                                    | Riwayat poin: `earn`, `adjust` (termasuk koreksi saat pesanan batal selesai), `reset`, `redeem` (data lama)                                                        |
 | `point_rewards` / `user_vouchers`                       | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka                                                             |
+=======
+| Tabel                                                   | Deskripsi                                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `users`                                                 | Akun dengan role (customer/kasir/admin), FCM token, status aktif, poin member (`lifetime_points`, disalin ke `points_balance`) |
+| `menus` + `menu_categories`                             | Menu dengan kategori, harga, status aktif, poin per item (opsional)                                                            |
+| `condiment_groups` + `condiment_options`                | Add-on (single/multi select) dengan additional price                                                                           |
+| `menu_condiment_groups`                                 | Pivot M:M menu ↔ condiment group                                                                                               |
+| `ingredients` + `bom_items`                             | Bahan baku + Bill of Materials per menu                                                                                        |
+| `orders` + `order_items` + `order_item_condiments`      | Order dengan items, condiment snapshot, payment info, poin, potongan tier (`member_tier` = nama tier, `tier_discount`)         |
+| `order_status_logs`                                     | Timeline perubahan status order (dari kasir maupun web admin), beserta user yang mengubah dan catatan                          |
+| `product_discounts` / `promo_codes` / `event_discounts` | 3 jenis diskon                                                                                                                 |
+| `notifications`                                         | In-app notification per user                                                                                                   |
+| `store_settings`                                        | Info toko untuk halaman Bantuan (satu baris): nama, jam buka, alamat, kontak                                                   |
+| `faqs`                                                  | Pertanyaan umum: pertanyaan, jawaban, urutan, tampil/sembunyi                                                                  |
+| `stock_opnames` + `stock_opname_items`                  | Opname stok per shift                                                                                                          |
+| `stock_adjustments`                                     | Riwayat mutasi stok (audit)                                                                                                    |
+| `condiment_bom_items`                                   | BOM per condiment option                                                                                                       |
+| `loyalty_settings`                                      | Pengaturan poin: aktif/nonaktif, harga minimal per poin, label tanpa tier, toggle reset tahunan, tahun reset terakhir          |
+| `membership_tiers`                                      | Tier buatan admin: nama (unik), minimal poin (unik, ≥ 0), potongan %                                                           |
+| `tier_benefits`                                         | Benefit per tier (`membership_tier_id`, ikut terhapus saat tiernya dihapus)                                                    |
+| `point_transactions`                                    | Riwayat poin: `earn`, `adjust`, `reset`, `redeem` (data lama)                                                                  |
+| `point_rewards` / `user_vouchers`                       | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka                         |
+>>>>>>> 602986c578dcb0d09e326f95c3b26733d07d7ea5
 
 ### Catatan Arsitektur
 
@@ -502,6 +540,7 @@ Base URL: `https://{host}/api`. Format response konsisten:
 
 -   `POST /auth/register`, `POST /auth/login` (throttle: 10/menit). Pegawai yang sudah dihapus tidak bisa login (401).
 -   `GET /menus`, `GET /categories`
+-   `GET /app-info` — info toko dan FAQ aktif untuk halaman Bantuan aplikasi customer
 -   `POST /webhook/midtrans` (signature-verified)
 
 ### Auth (semua role)
@@ -607,6 +646,7 @@ php artisan test
 
 > **Prasyarat:** Feature tests membutuhkan database test. Pastikan `phpunit.xml` sudah dikonfigurasi dengan `DB_CONNECTION=sqlite` dan `DB_DATABASE=:memory:` untuk CI, atau gunakan database terpisah.
 
+<<<<<<< HEAD
 Total saat ini: **82 test**.
 
 ### Test Coverage
@@ -626,6 +666,27 @@ Total saat ini: **82 test**.
 | `tests/Feature/ExpireUnpaidOrdersTest.php`           | 2      | Feature   | Auto-cancel order belum bayar + restore stok                                                                                                                                                                                                                                                          |
 | `tests/Feature/SupportChatTest.php`                  | 5      | Feature   | Chat CS customer ↔ admin                                                                                                                                                                                                                                                                              |
 | `tests/Feature/LoyaltyPointsTest.php`                | 21     | Feature   | Poin member, tier dinamis sesuai threshold admin, label tanpa tier, validasi threshold (≥ 0, angka bulat, tidak kembar), potongan tier (preorder vs walk-in, tier vs kode promo), benefit per tier di API, penyesuaian poin naik/turun tier, reset tahunan sekali per tahun dan bisa dimatikan        |
+=======
+Total saat ini: **81 test**.
+
+### Test Coverage
+
+| File                                                 | Jumlah | Tipe      | Cakupan                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------- | ------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/Unit/DiscountServiceTest.php`                 | 6      | Unit      | Kalkulasi diskon percentage/fixed, edge cases (zero, exceeds base)                                                                                                                                                                                                                             |
+| `tests/Unit/DiscountValidationTest.php`              | 3      | Unit      | Validasi aturan diskon                                                                                                                                                                                                                                                                         |
+| `tests/Unit/QueueServiceTest.php`                    | 3      | Unit (DB) | Queue number: first-of-day, increment, daily reset                                                                                                                                                                                                                                             |
+| `tests/Feature/AuthApiTest.php`                      | 8      | Feature   | Register (201), login, me, logout dengan token asli, validasi duplicate email/password pendek                                                                                                                                                                                                  |
+| `tests/Feature/MenuApiTest.php`                      | 6      | Feature   | Menu index, show, categories, 404, public access tanpa auth                                                                                                                                                                                                                                    |
+| `tests/Feature/OrderApiTest.php`                     | 8      | Feature   | Create order (cash, 201), auth required, validasi, index own orders, show, payment status                                                                                                                                                                                                      |
+| `tests/Feature/AdminOrderStatusTest.php`             | 5      | Feature   | Admin ubah status pesanan dari web: form tampil, alur valid dan tercatat di riwayat (poin masuk saat selesai), transisi tidak valid ditolak, pembatalan mengembalikan stok sekali saja, kasir/tamu tidak bisa mengubah                                                                         |
+| `tests/Feature/OrderValidationTest.php`              | 4      | Feature   | Walk-in hanya kasir/admin, validasi condiment                                                                                                                                                                                                                                                  |
+| `tests/Feature/StockConcurrencyAndDeductionTest.php` | 3      | Feature   | Lock + potong stok Menu BOM & Condiment BOM                                                                                                                                                                                                                                                    |
+| `tests/Feature/ExpireUnpaidOrdersTest.php`           | 2      | Feature   | Auto-cancel order belum bayar + restore stok                                                                                                                                                                                                                                                   |
+| `tests/Feature/SupportChatTest.php`                  | 5      | Feature   | Chat CS customer ↔ admin                                                                                                                                                                                                                                                                       |
+| `tests/Feature/AppInfoTest.php`                      | 5      | Feature   | Info toko & FAQ: API publik, form admin, FAQ tersembunyi, hak akses                                                                                                                                                                                                                            |
+| `tests/Feature/LoyaltyPointsTest.php`                | 21     | Feature   | Poin member, tier dinamis sesuai threshold admin, label tanpa tier, validasi threshold (≥ 0, angka bulat, tidak kembar), potongan tier (preorder vs walk-in, tier vs kode promo), benefit per tier di API, penyesuaian poin naik/turun tier, reset tahunan sekali per tahun dan bisa dimatikan |
+>>>>>>> 602986c578dcb0d09e326f95c3b26733d07d7ea5
 
 ### Factories
 
@@ -889,6 +950,19 @@ Poin hanya satu angka dan fungsinya menentukan **tier**. Poin tidak ditukar deng
 -   Fitur tukar poin dan voucher sudah dihapus. Tabel `point_rewards` dan `user_vouchers` dipertahankan agar pesanan lama tetap valid. Endpoint lama `/loyalty/rewards` dan `/loyalty/vouchers` mengembalikan list kosong, dan redeem mengembalikan 410.
 
 Tabel: `loyalty_settings`, `membership_tiers`, `tier_benefits`, `point_transactions`, plus kolom poin di `users` dan kolom `member_tier`, `tier_discount` di `orders`. Test: `php artisan test --filter=LoyaltyPointsTest`.
+
+---
+
+## Info Toko & FAQ
+
+Isi halaman **Bantuan** di aplikasi customer, diatur lewat **Sistem → Info Toko & FAQ**.
+
+-   **Info toko:** nama, jam buka, alamat, WhatsApp, telepon, email, dan Instagram. Awalnya kosong. Kontak yang kosong tidak ditampilkan di aplikasi.
+-   **Format otomatis:** WhatsApp `0812...` atau `+62 812...` disimpan sebagai `62812...`, dan `@` pada Instagram dihapus.
+-   **FAQ:** migrasi mengisi 16 pertanyaan awal. Admin bisa menambah, mengubah, mengurutkan, menyembunyikan, atau menghapusnya.
+-   **Perlu diperbarui manual:** jawaban FAQ berupa teks biasa. Kalau batas waktu pembayaran (QRIS 15 menit, VA 24 jam) atau metode pembayaran berubah, ubah juga jawabannya.
+
+Test: `php artisan test --filter=AppInfoTest`.
 
 ---
 

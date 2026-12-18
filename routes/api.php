@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Admin\CondimentController;
 use App\Http\Controllers\Api\Admin\DiscountController;
 use App\Http\Controllers\Api\Admin\IngredientController;
 use App\Http\Controllers\Api\Admin\StaffManagementController;
+use App\Http\Controllers\Api\AppInfoController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\LoyaltyController;
 use App\Http\Controllers\Api\MenuController;
@@ -30,6 +31,7 @@ Route::post('/auth/login', [AuthController::class, 'login'])->middleware('thrott
 Route::get('/menus', [MenuController::class, 'index']);
 Route::get('/menus/{id}', [MenuController::class, 'show']);
 Route::get('/categories', [MenuController::class, 'categories']);
+Route::get('/app-info', [AppInfoController::class, 'show']);
 Route::post('/webhook/midtrans', [WebhookController::class, 'midtrans']);
 
 // 2) Authenticated (any role)
