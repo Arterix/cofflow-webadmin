@@ -4,6 +4,7 @@ use App\Http\Controllers\Web\Admin\CategoryController;
 use App\Http\Controllers\Web\Admin\CondimentController;
 use App\Http\Controllers\Web\Admin\DashboardController;
 use App\Http\Controllers\Web\Admin\DiscountController;
+use App\Http\Controllers\Web\Admin\HelpController;
 use App\Http\Controllers\Web\Admin\IngredientController;
 use App\Http\Controllers\Web\Admin\MembershipController;
 use App\Http\Controllers\Web\Admin\MenuController;
@@ -119,6 +120,14 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     // Chat CS
     Route::get('/support', [SupportChatController::class, 'index'])->name('support.index');
     Route::post('/support/{customer}', [SupportChatController::class, 'reply'])->name('support.reply');
+
+    // Info toko & FAQ (halaman Bantuan di aplikasi customer)
+    Route::get('/help', [HelpController::class, 'index'])->name('help.index');
+    Route::put('/help/store', [HelpController::class, 'updateStore'])->name('help.store.update');
+    Route::post('/help/faqs', [HelpController::class, 'storeFaq'])->name('help.faqs.store');
+    Route::put('/help/faqs/{faq}', [HelpController::class, 'updateFaq'])->name('help.faqs.update');
+    Route::patch('/help/faqs/{faq}/toggle', [HelpController::class, 'toggleFaq'])->name('help.faqs.toggle');
+    Route::delete('/help/faqs/{faq}', [HelpController::class, 'destroyFaq'])->name('help.faqs.destroy');
 });
 
 // API root status (so visiting / when not logged-in shows admin login)
