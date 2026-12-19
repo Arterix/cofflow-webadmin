@@ -8,17 +8,19 @@ use App\Http\Controllers\Web\Admin\ReportController;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
+/**
+ * Portal owner (read-only). Memakai tampilan dashboard dan laporan yang sama
+ * persis dengan admin; sidebar otomatis hanya menampilkan Dashboard dan Laporan.
+ */
 class OwnerController extends Controller
 {
     public function dashboard(Request $request): View
     {
-        $view = app(DashboardController::class)->index($request);
-        return view('owner.dashboard', ['dashboard' => $view->getData()]);
+        return app(DashboardController::class)->index($request);
     }
 
     public function report(Request $request): View
     {
-        $view = app(ReportController::class)->index($request);
-        return view('owner.report', ['report' => $view->getData()]);
+        return app(ReportController::class)->index($request);
     }
 }

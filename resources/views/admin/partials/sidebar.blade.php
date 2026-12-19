@@ -29,6 +29,17 @@ $navItems = [
 ['section' => 'Sistem', 'route' => 'admin.support.index', 'match' => 'admin.support.*', 'label' => 'Chat CS', 'icon' => 'support_agent'],
 ['section' => 'Sistem', 'route' => 'admin.help.index', 'match' => 'admin.help.*', 'label' => 'Info Toko & FAQ', 'icon' => 'help'],
 ];
+
+// Owner memakai tampilan yang sama, tapi hanya boleh melihat Dashboard dan Laporan.
+$isOwner = auth()->user()?->isOwner() ?? false;
+if ($isOwner) {
+$navItems = [
+['section' => 'Utama', 'route' => 'owner.dashboard', 'match' => 'owner.dashboard', 'label' => 'Dashboard', 'icon' => 'dashboard'],
+['section' => 'Utama', 'route' => 'owner.report', 'match' => 'owner.report', 'label' => 'Laporan', 'icon' => 'assessment'],
+];
+}
+$homeRoute = $isOwner ? 'owner.dashboard' : 'admin.dashboard';
+
 $closeOnMobile = "if(window.innerWidth<768)window.closeSidebar&&window.closeSidebar()";
     @endphp
 
@@ -36,7 +47,7 @@ $closeOnMobile = "if(window.innerWidth<768)window.closeSidebar&&window.closeSide
     class="fixed md:static inset-y-0 left-0 z-40 w-64 bg-primary text-white shadow-xl
               flex flex-col -translate-x-full md:translate-x-0 transition-transform duration-200 ease-out">
     <div class="px-6 py-5 border-b border-white/10 flex items-center justify-between">
-        <a href="{{ route('admin.dashboard') }}" class="flex items-center gap-2.5">
+        <a href="{{ route($homeRoute) }}" class="flex items-center gap-2.5">
             <img src="{{ asset('images/logo-konco-space-white.webp') }}"
                 alt="Konco Space"
                 class="h-8 max-w-[170px] object-contain"
@@ -45,7 +56,7 @@ $closeOnMobile = "if(window.innerWidth<768)window.closeSidebar&&window.closeSide
                 <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-primary font-display font-bold">K</span>
                 <div>
                     <div class="font-display font-semibold text-base tracking-wide leading-none">Konco Space</div>
-                    <p class="text-[10px] opacity-70 mt-1">Admin Dashboard</p>
+                    <p class="text-[10px] opacity-70 mt-1">{{ $isOwner ? 'Owner Dashboard' : 'Admin Dashboard' }}</p>
                 </div>
             </div>
         </a>

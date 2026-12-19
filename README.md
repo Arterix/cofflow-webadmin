@@ -12,7 +12,7 @@ Stack: **Laravel 13**, **PHP 8.4**, **Tailwind CSS v4**, **Vite**, **PostgreSQL/
 
 ## Fitur Utama
 
--   **Autentikasi role-based** — login admin via web session (Sanctum untuk mobile API).
+-   **Autentikasi role-based** — login admin dan owner via web session (Sanctum untuk mobile API).
 -   **Navigasi sidebar bertingkat** — grup menu (Utama, Katalog & Stok, Pelanggan & Penjualan, Sistem) bisa dibuka-tutup. Diskon dan Membership punya dropdown submenu sendiri, jadi tidak ada lagi barisan tab di halamannya. Grup dan dropdown yang berisi halaman aktif terbuka otomatis.
 -   **Dashboard analitik** — kartu ringkasan hari ini, chart penjualan 7 hari, top 5 menu 30 hari, **panel statistik per-candle** (klik bar di chart → drill down statistik harian).
 -   **Manajemen Menu** — CRUD menu, upload foto via `ImageUploadService` (Supabase Storage dengan automatic local fallback), kategori, status aktif/nonaktif, editor **BOM** (Bill of Materials).
@@ -25,6 +25,7 @@ Stack: **Laravel 13**, **PHP 8.4**, **Tailwind CSS v4**, **Vite**, **PostgreSQL/
 -   **Order Monitor** — daftar order dengan filter status/tipe/tanggal. Tampilan terurut per hari secara kronologis (`DATE(created_at) ASC, queue_number ASC`) dengan format nomor antrean 3 digit (`#001`, `#002`, dst.) yang mereset setiap pergantian hari. **Admin bisa mengubah status pesanan ke status mana pun**, termasuk mundur, untuk mengoreksi salah pencet kasir; stok dan poin ikut disesuaikan otomatis (lihat [Ubah Status Pesanan](#ubah-status-pesanan-web-admin)).
 -   **Pegawai** — kelola akun kasir/admin: tambah, edit, aktif/nonaktif, dan **hapus** (soft delete, riwayat tetap utuh; lihat [Hapus Pegawai](#hapus-pegawai)).
 -   **Laporan** — laporan rentang tanggal: total order, revenue, per metode bayar, top 10 menu.
+-   **Portal Owner (read-only)** — akun role `owner` login lewat halaman `/login` yang sama, lalu diarahkan ke `/owner`. Tampilan Dashboard dan Laporan **sama persis dengan admin** (layout, sidebar, kartu statistik, grafik, filter laporan), tetapi sidebar hanya berisi **Dashboard** dan **Laporan**. Owner tidak bisa membuka halaman admin lain dan tidak bisa mengubah data (lihat [Portal Owner](#portal-owner)).
 -   **Push Notification** — FCM alerts ke kasir/admin saat order baru, stok kritis, status berubah; ke customer saat status pesanan berubah, poin bertambah, dan naik tier.
 -   **Payment Gateway** — integrasi Midtrans (QRIS + Virtual Account) dengan webhook signature verification.
 -   **Scheduler** — pembatalan otomatis order QRIS/VA yang lewat batas bayar (tiap menit) dan reset poin tahunan (dicek harian). Lihat [Scheduler](#scheduler-tugas-otomatis).
@@ -104,7 +105,7 @@ Komponen reusable:
 -   **`.btn-action-lg`** — tombol form utama (Simpan, Cari, Tambah, Kembali), sedikit lebih besar dari tombol tabel (tinggi minimal `2.375rem`, font `0.8125rem`).
 -   **`.table-actions`** — wadah tombol aksi di kolom tabel (grid 2 kolom, lebar seragam lewat variabel `--table-action-width`).
 -   **`.status-pill`** + variants (`.is-success` / `.is-danger` / `.is-warning` / `.is-info` / `.is-muted` / `.is-strong`) — badge status seragam di seluruh halaman. Tier member memakai `.is-strong`, status _Tierless_ memakai `.is-muted`. Status pesanan: Pending = `.is-warning`, Processing = `.is-info`, Ready = `.is-success`, Completed = `.is-strong`, Cancelled = `.is-danger`.
--   **Sidebar** ([resources/views/admin/partials/sidebar.blade.php](resources/views/admin/partials/sidebar.blade.php)) — semua menu didefinisikan di array `$navItems`. Setiap item punya `section` (grup), dan item yang berisi `children` + `default_tab` otomatis dirender sebagai dropdown yang submenunya menuju `?tab=<key>`. Dropdown memakai elemen `<details>` tanpa JavaScript. Class `.nav-section` dipakai untuk grup dan `.nav-group` untuk dropdown menu. Judul grup, menu, dan submenu memakai ukuran teks yang sama (`text-sm`).
+-   **Sidebar** ([resources/views/admin/partials/sidebar.blade.php](resources/views/admin/partials/sidebar.blade.php)) — semua menu didefinisikan di array `$navItems`. Setiap item punya `section` (grup), dan item yang berisi `children` + `default_tab` otomatis dirender sebagai dropdown yang submenunya menuju `?tab=<key>`. Dropdown memakai elemen `<details>` tanpa JavaScript. Class `.nav-section` dipakai untuk grup dan `.nav-group` untuk dropdown menu. Judul grup, menu, dan submenu memakai ukuran teks yang sama (`text-sm`). Kalau yang login owner, `$navItems` diganti dengan menu Dashboard dan Laporan milik portal owner (lihat [Portal Owner](#portal-owner)).
 -   **`<x-icon>`** ([resources/views/components/icon.blade.php](resources/views/components/icon.blade.php)) — icon **Material Icons (outlined)**, set yang sama dengan `Icons.*` di Flutter. Tanpa dependency tambahan.
     ```blade
     <x-icon name="dashboard" class="h-5 w-5" />
@@ -214,34 +215,37 @@ Copy-Item "$env:USERPROFILE\Documents\Backup Cofflow\database-backup.sqlite" dat
 
 ### Troubleshooting
 
-| Gejala                                                                                                               | Penyebab                                                      | Solusi                                                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`                                              | PHP lokal lebih lama (mis. XAMPP 8.2)                         | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
-| `'php' is not recognized`                                                                                            | PHP tidak ada di PATH                                         | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
-| `Class "...ServiceProvider" not found`                                                                               | `vendor/` tidak sinkron dengan `composer.lock`                | `composer install`, lalu `php artisan package:discover`                                                                   |
-| `Vite manifest not found`                                                                                            | Asset belum di-build                                          | `npm run build`                                                                                                           |
-| Browser menampilkan "This is the Vite development server..."                                                         | Yang dibuka alamat Vite (`:5173`), bukan aplikasi Laravel     | Jalankan `php artisan serve`, lalu buka `http://127.0.0.1:8000/login`                                                     |
-| Halaman tampil tanpa style setelah ganti CSS                                                                         | Cache view/asset lama                                         | `npm run build` lalu `php artisan view:clear`                                                                             |
-| Ukuran tombol / panah dropdown sidebar tidak berubah setelah edit `app.css`                                          | CSS belum di-build ulang, atau browser memakai cache lama     | `npm run build`, lalu refresh dengan Ctrl+F5. Kalau ada file `public/hot` tapi `npm run dev` tidak jalan, hapus file itu  |
-| `Copy-Item : Could not find a part of the path ...\Backup Cofflow\...`                                               | Folder backup belum dibuat                                    | Jalankan `New-Item "$env:USERPROFILE\Documents\Backup Cofflow" -ItemType Directory -Force` dulu                           |
-| Gambar menu tidak muncul                                                                                             | Belum ada symlink storage                                     | `php artisan storage:link`                                                                                                |
-| Employee app: `Connection refused` / CORS                                                                            | Server webadmin belum jalan atau beda port                    | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
-| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)                                                      | PHP 8.2 (mis. XAMPP) crash di request ini                     | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
-| Jam pesanan selisih 7 jam / reset poin jalan jam 07:05                                                               | Timezone belum diset                                          | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
-| `no such column: min_item_price` / tabel poin tidak ada                                                              | Migration baru belum dijalankan                               | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
-| `no such table: membership_tiers` / submenu Tier error                                                               | Migration tier dinamis belum dijalankan                       | Backup database, lalu `php artisan migrate`                                                                               |
-| Migration `create_membership_tiers` gagal di tengah, lalu `table "membership_tiers" already exists`                  | Percobaan pertama sempat membuat sebagian tabel sebelum gagal | Kembalikan database dari backup, cek `php artisan migrate:status` (harus _Pending_), lalu `php artisan migrate` lagi      |
-| `no such column: users.deleted_at` / halaman apa pun error setelah update                                            | Migration soft delete pegawai belum dijalankan                | Backup database, lalu `php artisan migrate`                                                                               |
-| `Route [...] not defined` (mis. `admin.membership.tiers.store`, `admin.orders.status.update`, `admin.staff.destroy`) | Route belum ditambahkan / cache route lama                    | Cek `routes/web.php`, lalu `php artisan route:clear`                                                                      |
-| `View [admin.orders.partials.status-form] not found`                                                                 | File partial form ubah status belum dibuat                    | Buat `resources/views/admin/orders/partials/status-form.blade.php`, lalu `php artisan view:clear`                         |
-| Tes `DEPR ... Implicitly marking parameter ... as nullable is deprecated`                                            | Parameter boleh-null ditulis tanpa `?` (PHP 8.4)              | Tulis tipe dengan `?`, mis. `?User $as = null`                                                                            |
-| Poin tidak direset di awal tahun                                                                                     | Scheduler tidak jalan, atau toggle reset dimatikan            | Jalankan scheduler (lihat [Scheduler](#scheduler-tugas-otomatis)) dan cek **Membership → Pengaturan Poin**                |
+| Gejala                                                                                                               | Penyebab                                                       | Solusi                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Composer detected issues in your platform: ... PHP version ">= 8.4.0"`                                              | PHP lokal lebih lama (mis. XAMPP 8.2)                          | Upgrade ke PHP 8.4. Darurat untuk dev saja: `composer install --ignore-platform-req=php --ignore-platform-req=ext-sodium` |
+| `'php' is not recognized`                                                                                            | PHP tidak ada di PATH                                          | Tambah folder PHP ke PATH, mis. `$env:PATH = "C:\xampp\php;$env:PATH"`                                                    |
+| `Class "...ServiceProvider" not found`                                                                               | `vendor/` tidak sinkron dengan `composer.lock`                 | `composer install`, lalu `php artisan package:discover`                                                                   |
+| `Vite manifest not found`                                                                                            | Asset belum di-build                                           | `npm run build`                                                                                                           |
+| Browser menampilkan "This is the Vite development server..."                                                         | Yang dibuka alamat Vite (`:5173`), bukan aplikasi Laravel      | Jalankan `php artisan serve`, lalu buka `http://127.0.0.1:8000/login`                                                     |
+| Halaman tampil tanpa style setelah ganti CSS                                                                         | Cache view/asset lama                                          | `npm run build` lalu `php artisan view:clear`                                                                             |
+| Ukuran tombol / panah dropdown sidebar tidak berubah setelah edit `app.css`                                          | CSS belum di-build ulang, atau browser memakai cache lama      | `npm run build`, lalu refresh dengan Ctrl+F5. Kalau ada file `public/hot` tapi `npm run dev` tidak jalan, hapus file itu  |
+| `Copy-Item : Could not find a part of the path ...\Backup Cofflow\...`                                               | Folder backup belum dibuat                                     | Jalankan `New-Item "$env:USERPROFILE\Documents\Backup Cofflow" -ItemType Directory -Force` dulu                           |
+| Gambar menu tidak muncul                                                                                             | Belum ada symlink storage                                      | `php artisan storage:link`                                                                                                |
+| Employee app: `Connection refused` / CORS                                                                            | Server webadmin belum jalan atau beda port                     | Jalankan `php artisan serve --host=127.0.0.1 --port=8000` dulu                                                            |
+| Server mati / error saat simpan, ubah, hapus (PATCH/PUT/DELETE)                                                      | PHP 8.2 (mis. XAMPP) crash di request ini                      | Pakai PHP 8.4, mis. `& "$env:USERPROFILE\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000`                       |
+| Jam pesanan selisih 7 jam / reset poin jalan jam 07:05                                                               | Timezone belum diset                                           | Isi `APP_TIMEZONE=Asia/Jakarta` di `.env`, lalu `php artisan config:clear`                                                |
+| `no such column: min_item_price` / tabel poin tidak ada                                                              | Migration baru belum dijalankan                                | `php artisan migrate` lalu `php artisan db:seed --class=LoyaltySeeder`                                                    |
+| `no such table: membership_tiers` / submenu Tier error                                                               | Migration tier dinamis belum dijalankan                        | Backup database, lalu `php artisan migrate`                                                                               |
+| Migration `create_membership_tiers` gagal di tengah, lalu `table "membership_tiers" already exists`                  | Percobaan pertama sempat membuat sebagian tabel sebelum gagal  | Kembalikan database dari backup, cek `php artisan migrate:status` (harus _Pending_), lalu `php artisan migrate` lagi      |
+| `no such column: users.deleted_at` / halaman apa pun error setelah update                                            | Migration soft delete pegawai belum dijalankan                 | Backup database, lalu `php artisan migrate`                                                                               |
+| Owner masih melihat tampilan portal lama (sidebar polos tanpa grafik)                                                | Cache view lama, atau `OwnerController` belum diperbarui       | Perbarui `OwnerController`, hapus folder `resources/views/owner`, lalu `php artisan view:clear`                           |
+| Owner diarahkan ke login saat klik tanggal di grafik dashboard                                                       | Link di `admin/dashboard.blade.php` masih ke `admin.dashboard` | Pakai `$dashRoute` untuk link tanggal dan tombol "Kembali ke hari ini"                                                    |
+| `Route [...] not defined` (mis. `admin.membership.tiers.store`, `admin.orders.status.update`, `admin.staff.destroy`) | Route belum ditambahkan / cache route lama                     | Cek `routes/web.php`, lalu `php artisan route:clear`                                                                      |
+| `View [admin.orders.partials.status-form] not found`                                                                 | File partial form ubah status belum dibuat                     | Buat `resources/views/admin/orders/partials/status-form.blade.php`, lalu `php artisan view:clear`                         |
+| Tes `DEPR ... Implicitly marking parameter ... as nullable is deprecated`                                            | Parameter boleh-null ditulis tanpa `?` (PHP 8.4)               | Tulis tipe dengan `?`, mis. `?User $as = null`                                                                            |
+| Poin tidak direset di awal tahun                                                                                     | Scheduler tidak jalan, atau toggle reset dimatikan             | Jalankan scheduler (lihat [Scheduler](#scheduler-tugas-otomatis)) dan cek **Membership → Pengaturan Poin**                |
 
 ### Login Seeded
 
 | Email                   | Password   | Role     |
 | ----------------------- | ---------- | -------- |
 | `admin@cofflow.test`    | `password` | admin    |
+| `owner@cofflow.test`    | `password` | owner    |
 | `kasir@cofflow.test`    | `password` | kasir    |
 | `customer@cofflow.test` | `password` | customer |
 
@@ -290,6 +294,33 @@ Menu **Pegawai → tombol Hapus** (merah) di baris pegawai. Muncul konfirmasi du
 -   Pilihan lain yang tidak menghapus: **Nonaktifkan** (tombol abu-abu), bisa diaktifkan lagi kapan saja.
 
 Route: `DELETE /admin/staff/{staff}` (`admin.staff.destroy`). Migration: `2026_12_19_000001_add_soft_deletes_to_users_table`. Test: `php artisan test --filter=StaffDeleteTest`.
+
+---
+
+## Portal Owner
+
+Login dengan `owner@cofflow.test` di halaman `/login` yang sama. Owner otomatis diarahkan ke `/owner`.
+
+| Halaman   | URL             | Route             |
+| --------- | --------------- | ----------------- |
+| Dashboard | `/owner`        | `owner.dashboard` |
+| Laporan   | `/owner/report` | `owner.report`    |
+
+-   **Tampilan sama persis dengan admin**: layout, sidebar, topnav, kartu statistik, grafik 7 hari, panel statistik per tanggal, dan filter laporan. Di pojok kanan atas tertulis role _Owner_.
+-   **Read-only.** Sidebar owner hanya berisi **Dashboard** dan **Laporan**. Halaman admin lain (Menu, Stok, Diskon, Membership, Order Monitor, Pegawai, dll) tidak tampil, dan kalau dibuka lewat URL `/admin/...` owner ditolak oleh middleware `EnsureAdmin`.
+-   **Satu tampilan untuk dua role.** `OwnerController` memanggil `DashboardController@index` dan `ReportController@index` milik admin lalu mengembalikan view yang sama (`admin.dashboard` dan `admin.report.index`). Perubahan tampilan dashboard/laporan admin otomatis ikut di portal owner.
+-   **Link tetap di portal owner.** Di `admin/dashboard.blade.php`, link pilih tanggal di grafik dan tombol "Kembali ke hari ini" memakai `$dashRoute` (`owner.dashboard` kalau dibuka owner). Form filter laporan submit ke URL halaman yang sedang dibuka, jadi tetap di `/owner/report`.
+-   Folder view lama `resources/views/owner/` sudah tidak dipakai dan dihapus.
+
+```php
+// routes/web.php
+Route::middleware(['auth', 'owner'])->prefix('owner')->name('owner.')->group(function () {
+    Route::get('/', [OwnerController::class, 'dashboard'])->name('dashboard');
+    Route::get('/report', [OwnerController::class, 'report'])->name('report');
+});
+```
+
+Test: `php artisan test --filter=OwnerPortalTest`.
 
 ---
 
@@ -381,10 +412,12 @@ app/
 │   │       │   ├── MembershipController   # member, tier, potongan, benefit
 │   │       │   ├── OrderMonitorController # daftar & detail order, ubah status bebas (khusus admin)
 │   │       │   └── StaffController        # pegawai: tambah, edit, aktif/nonaktif, hapus (soft delete)
-│   │       └── Auth/                 # Web login
+│   │       ├── OwnerController.php   # Portal owner: pakai dashboard & laporan admin (read-only)
+│   │       └── Auth/                 # Web login (admin & owner)
 │   └── Middleware/
 │       ├── CheckRole.php             # API: variadic roles check
-│       └── EnsureAdmin.php           # Web: session-based admin gate
+│       ├── EnsureAdmin.php           # Web: session-based admin gate
+│       └── EnsureOwner.php           # Web: session-based owner gate (/owner)
 ├── Models/                           # Eloquent models (User + SoftDeletes, Menu, Order, OrderStatusLog, MembershipTier, TierBenefit, LoyaltySetting, StockAdjustment, dll)
 ├── Observers/
 │   └── OrderObserver.php             # FCM trigger, restore stok saat cancel, award poin saat completed
@@ -410,14 +443,16 @@ database/
 │   └── OrderFactory.php
 ├── migrations/                       # Skema lengkap (~30 file, termasuk soft delete users)
 └── seeders/
-    ├── DatabaseSeeder.php            # Master + base lookups & seeded users
+    ├── DatabaseSeeder.php            # Master + base lookups & seeded users (admin, owner, kasir, customer)
     ├── DummyDataSeeder.php           # Order + diskon + opname dummy
     └── LoyaltySeeder.php             # Pengaturan poin, tier contoh (Silver/Gold), benefit contoh
 resources/
 ├── css/app.css                       # Tailwind v4 @theme + button/status classes + dropdown sidebar
 └── views/admin/                      # Blade templates per resource
-    ├── layouts/app.blade.php         # Layout utama admin
-    ├── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems)
+    ├── layouts/app.blade.php         # Layout utama (dipakai admin & owner)
+    ├── dashboard.blade.php           # Dashboard (dipakai admin & owner, link via $dashRoute)
+    ├── partials/sidebar.blade.php    # Sidebar: grup + dropdown (definisi di $navItems); owner hanya Dashboard + Laporan
+    ├── report/index.blade.php        # Laporan penjualan (dipakai admin & owner)
     ├── membership/
     │   ├── index.blade.php           # Semua submenu Membership (member, riwayat, tier, pengaturan, reward, benefit)
     │   └── partials/
@@ -432,7 +467,7 @@ resources/
         └── index.blade.php           # Daftar pegawai + tambah, edit, nonaktifkan, hapus
 routes/
 ├── api.php                           # REST API (mobile) — 4 tier auth
-└── web.php                           # Admin dashboard (web)
+└── web.php                           # Admin dashboard + portal owner (web)
 tests/
 ├── Unit/
 │   ├── DiscountServiceTest.php       # Kalkulasi diskon percentage/fixed
@@ -445,6 +480,7 @@ tests/
     ├── OrderValidationTest.php       # Aturan walk-in, condiment
     ├── AdminOrderStatusTest.php      # Admin ubah status pesanan (maju/mundur, stok, poin, akses)
     ├── StaffDeleteTest.php           # Hapus pegawai (soft delete, riwayat, email, akses)
+    ├── OwnerPortalTest.php           # Portal owner: tampilan admin, menu terbatas, akses
     ├── StockConcurrencyAndDeductionTest.php # Lock + potong stok Menu/Condiment BOM
     ├── ExpireUnpaidOrdersTest.php    # Auto-cancel order belum bayar + restore stok
     ├── SupportChatTest.php           # Chat CS customer ↔ admin
@@ -455,25 +491,25 @@ tests/
 
 ## Database Schema (Ringkas)
 
-| Tabel                                                   | Deskripsi                                                                                                                                                          |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `users`                                                 | Akun dengan role (customer/kasir/admin), FCM token, status aktif, poin member (`lifetime_points`, disalin ke `points_balance`), `deleted_at` (soft delete pegawai) |
-| `menus` + `menu_categories`                             | Menu dengan kategori, harga, status aktif, poin per item (opsional)                                                                                                |
-| `condiment_groups` + `condiment_options`                | Add-on (single/multi select) dengan additional price                                                                                                               |
-| `menu_condiment_groups`                                 | Pivot M:M menu ↔ condiment group                                                                                                                                   |
-| `ingredients` + `bom_items`                             | Bahan baku + Bill of Materials per menu                                                                                                                            |
-| `orders` + `order_items` + `order_item_condiments`      | Order dengan items, condiment snapshot, payment info, poin, potongan tier (`member_tier` = nama tier, `tier_discount`)                                             |
-| `order_status_logs`                                     | Timeline perubahan status order (dari kasir maupun web admin), beserta user yang mengubah dan catatan                                                              |
-| `product_discounts` / `promo_codes` / `event_discounts` | 3 jenis diskon                                                                                                                                                     |
-| `notifications`                                         | In-app notification per user                                                                                                                                       |
-| `stock_opnames` + `stock_opname_items`                  | Opname stok per shift                                                                                                                                              |
-| `stock_adjustments`                                     | Riwayat mutasi stok (audit)                                                                                                                                        |
-| `condiment_bom_items`                                   | BOM per condiment option                                                                                                                                           |
-| `loyalty_settings`                                      | Pengaturan poin: aktif/nonaktif, harga minimal per poin, label tanpa tier, toggle reset tahunan, tahun reset terakhir                                              |
-| `membership_tiers`                                      | Tier buatan admin: nama (unik), minimal poin (unik, ≥ 0), potongan %                                                                                               |
-| `tier_benefits`                                         | Benefit per tier (`membership_tier_id`, ikut terhapus saat tiernya dihapus)                                                                                        |
-| `point_transactions`                                    | Riwayat poin: `earn`, `adjust` (termasuk koreksi saat pesanan batal selesai), `reset`, `redeem` (data lama)                                                        |
-| `point_rewards` / `user_vouchers`                       | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka                                                             |
+| Tabel                                                   | Deskripsi                                                                                                                                                                |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `users`                                                 | Akun dengan role (customer/kasir/admin/owner), FCM token, status aktif, poin member (`lifetime_points`, disalin ke `points_balance`), `deleted_at` (soft delete pegawai) |
+| `menus` + `menu_categories`                             | Menu dengan kategori, harga, status aktif, poin per item (opsional)                                                                                                      |
+| `condiment_groups` + `condiment_options`                | Add-on (single/multi select) dengan additional price                                                                                                                     |
+| `menu_condiment_groups`                                 | Pivot M:M menu ↔ condiment group                                                                                                                                         |
+| `ingredients` + `bom_items`                             | Bahan baku + Bill of Materials per menu                                                                                                                                  |
+| `orders` + `order_items` + `order_item_condiments`      | Order dengan items, condiment snapshot, payment info, poin, potongan tier (`member_tier` = nama tier, `tier_discount`)                                                   |
+| `order_status_logs`                                     | Timeline perubahan status order (dari kasir maupun web admin), beserta user yang mengubah dan catatan                                                                    |
+| `product_discounts` / `promo_codes` / `event_discounts` | 3 jenis diskon                                                                                                                                                           |
+| `notifications`                                         | In-app notification per user                                                                                                                                             |
+| `stock_opnames` + `stock_opname_items`                  | Opname stok per shift                                                                                                                                                    |
+| `stock_adjustments`                                     | Riwayat mutasi stok (audit)                                                                                                                                              |
+| `condiment_bom_items`                                   | BOM per condiment option                                                                                                                                                 |
+| `loyalty_settings`                                      | Pengaturan poin: aktif/nonaktif, harga minimal per poin, label tanpa tier, toggle reset tahunan, tahun reset terakhir                                                    |
+| `membership_tiers`                                      | Tier buatan admin: nama (unik), minimal poin (unik, ≥ 0), potongan %                                                                                                     |
+| `tier_benefits`                                         | Benefit per tier (`membership_tier_id`, ikut terhapus saat tiernya dihapus)                                                                                              |
+| `point_transactions`                                    | Riwayat poin: `earn`, `adjust` (termasuk koreksi saat pesanan batal selesai), `reset`, `redeem` (data lama)                                                              |
+| `point_rewards` / `user_vouchers`                       | Peninggalan sistem tukar poin. Tidak dipakai lagi, dipertahankan supaya pesanan lama tetap bisa dibuka                                                                   |
 
 ### Catatan Arsitektur
 
@@ -486,6 +522,7 @@ tests/
     `pending → processing → ready → completed`, `pending|processing → cancelled` (restore stok).
 -   **Ubah status dari web admin** — `OrderMonitorController::updateStatus` mengizinkan semua perpindahan status. Sebelum status diubah: kalau asalnya Cancelled dan stok pernah dikembalikan, stok dipotong lagi (`validateAndDeductForOrder`) dan `stock_restored_at` dikosongkan; kalau asalnya Completed, poin ditarik lewat `LoyaltyService::revokeForOrder` dan `points_awarded_at` dikosongkan. Setelah itu `OrderObserver` mengurus efek status tujuan (restore stok, award poin, notifikasi). Nama status ada di `STATUS_LABELS` dan warna badge di `STATUS_VARIANTS`.
 -   **Soft delete pegawai** — `User` memakai `SoftDeletes`. Query user biasa (login web, login API, daftar pegawai) otomatis mengabaikan user yang dihapus, sedangkan relasi riwayat (`Order::cashier`, `OrderStatusLog::changedBy`, `StockAdjustment::adjustedBy`, `StockOpname::performedBy/reviewedBy`, `SupportMessage::sender`, `PointTransaction::creator`) memakai `withTrashed()` supaya nama tetap tampil.
+-   **Portal owner** — `OwnerController` tidak punya view sendiri; ia memanggil `DashboardController` dan `ReportController` admin. Sidebar menentukan menu dari `auth()->user()->isOwner()`, dan dashboard memilih route link lewat `request()->routeIs('owner.*')`.
 -   **Halaman bertab (Diskon, Membership)** tetap memakai query `?tab=` di controller (`DiscountController`, `MembershipController`). Navigasi antar-tab sekarang hanya lewat dropdown sidebar, tidak ada barisan tab di dalam halaman.
 
 ---
@@ -569,7 +606,7 @@ Base URL: `https://{host}/api`. Format response konsisten:
 -   `GET /admin/analytics/*` — summary, weekly sales, top menus, peak hours, report
 -   CRUD staff management
 
-Fitur khusus web admin memakai route web (session), bukan API: ubah status pesanan `PATCH /admin/orders/{order}/status` dan hapus pegawai `DELETE /admin/staff/{staff}`.
+Fitur khusus web memakai route web (session), bukan API: ubah status pesanan `PATCH /admin/orders/{order}/status`, hapus pegawai `DELETE /admin/staff/{staff}`, dan portal owner `GET /owner`, `GET /owner/report`.
 
 ---
 
@@ -580,6 +617,7 @@ php artisan migrate:fresh --seed          # Reset DB + seed dummy
 php artisan migrate:status                # Cek migration yang sudah/belum jalan
 php artisan route:list                    # Daftar routes
 php artisan route:list --name=admin       # Filter admin routes
+php artisan route:list --name=owner       # Filter route portal owner
 php artisan tinker                        # REPL untuk eksplorasi model
 php artisan config:cache                  # Cache config untuk production
 php artisan config:clear                  # Clear config cache
@@ -607,7 +645,7 @@ php artisan test
 
 > **Prasyarat:** Feature tests membutuhkan database test. Pastikan `phpunit.xml` sudah dikonfigurasi dengan `DB_CONNECTION=sqlite` dan `DB_DATABASE=:memory:` untuk CI, atau gunakan database terpisah.
 
-Total saat ini: **82 test**.
+Total saat ini: **86 test**.
 
 ### Test Coverage
 
@@ -621,6 +659,7 @@ Total saat ini: **82 test**.
 | `tests/Feature/OrderApiTest.php`                     | 8      | Feature   | Create order (cash, 201), auth required, validasi, index own orders, show, payment status                                                                                                                                                                                                             |
 | `tests/Feature/AdminOrderStatusTest.php`             | 7      | Feature   | Admin ubah status pesanan dari web: semua status tampil, maju/mundur dan tercatat di riwayat, status sama ditolak, Completed memberi poin dan batal Completed menarik poin, batal/pulihkan Cancelled mengembalikan/memotong stok, pemulihan ditolak kalau stok kurang, kasir/tamu tidak bisa mengubah |
 | `tests/Feature/StaffDeleteTest.php`                  | 4      | Feature   | Hapus pegawai: soft delete + token dicabut + nama tetap di riwayat, tidak bisa login dan email bisa dipakai ulang, tidak bisa hapus akun sendiri, customer tidak bisa dihapus dan kasir tidak punya akses                                                                                             |
+| `tests/Feature/OwnerPortalTest.php`                  | 4      | Feature   | Owner memakai tampilan dashboard & laporan admin dengan menu Dashboard + Laporan saja, semua link tetap di `/owner`, admin tetap melihat menu lengkap, owner ditolak di halaman admin                                                                                                                 |
 | `tests/Feature/OrderValidationTest.php`              | 4      | Feature   | Walk-in hanya kasir/admin, validasi condiment                                                                                                                                                                                                                                                         |
 | `tests/Feature/StockConcurrencyAndDeductionTest.php` | 3      | Feature   | Lock + potong stok Menu BOM & Condiment BOM                                                                                                                                                                                                                                                           |
 | `tests/Feature/ExpireUnpaidOrdersTest.php`           | 2      | Feature   | Auto-cancel order belum bayar + restore stok                                                                                                                                                                                                                                                          |
@@ -896,18 +935,5 @@ Tabel: `loyalty_settings`, `membership_tiers`, `tier_benefits`, `point_transacti
 
 -   **Auth API:** Sanctum bearer tokens, rate-limited login (10/menit).
 -   **Auth Web:** Session-based, `EnsureAdmin` middleware cek `is_active` + role.
--   **Ubah status pesanan di web:** khusus role admin (middleware `EnsureAdmin` + pengecekan ulang di controller), dilindungi CSRF, konfirmasi untuk perubahan berdampak, dan setiap perubahan tercatat di `order_status_logs` beserta nama admin.
--   **Hapus pegawai:** khusus admin, tidak bisa menghapus akun sendiri, hanya role kasir/admin. Akun yang dihapus langsung tidak bisa login (soft delete + `is_active` false + semua token Sanctum dicabut), tanpa menghilangkan jejak audit.
--   **Password change:** Invalidasi semua token lama + issue token baru.
--   **Webhook:** Midtrans signature verification — **webhook ditolak bila server key kosong**.
--   **Config:** Semua service credential dibaca via `config()`, aman setelah `config:cache`.
--   **Stock:** Deduction menggunakan `lockForUpdate()` di dalam transaction — data integrity terjaga saat concurrent access.
--   **Debug logging:** `LogInterceptor` hanya aktif di debug mode.
-
----
-
-## Lisensi
-
-Kode internal proyek Konco Space. Tidak untuk distribusi publik tanpa izin.
-
-Framework Laravel di-license di bawah [MIT](https://opensource.org/licenses/MIT).
+-   **Portal owner:** khusus role owner (middleware `EnsureOwner`), hanya bisa melihat dashboard dan laporan. Semua route `/admin/...` tetap dijaga `EnsureAdmin`, jadi owner tidak bisa mengubah data.
+-   **Ubah status pesanan di web:** khusus role admin (middleware

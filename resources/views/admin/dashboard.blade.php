@@ -5,12 +5,13 @@
 @section('page_sub', 'Ringkasan performa coffee shop hari ini')
 
 @php
-    $cards = [
-        ['label' => 'Total Order Hari Ini', 'value' => $totalOrderToday, 'tone' => 'primary', 'icon' => 'receipt_long'],
-        ['label' => 'Revenue Hari Ini', 'value' => 'Rp '.number_format($revenueToday, 0, ',', '.'), 'tone' => 'accent', 'icon' => 'payments'],
-        ['label' => 'Order Aktif', 'value' => $activeOrders, 'tone' => 'primary', 'icon' => 'flash_on'],
-        ['label' => 'Bahan Kritis', 'value' => $criticalIngredients, 'tone' => $criticalIngredients > 0 ? 'alert' : 'accent', 'icon' => 'warning_amber'],
-    ];
+$dashRoute = request()->routeIs('owner.*') ? 'owner.dashboard' : 'admin.dashboard';
+$cards = [
+['label' => 'Total Order Hari Ini', 'value' => $totalOrderToday, 'tone' => 'primary', 'icon' => 'receipt_long'],
+['label' => 'Revenue Hari Ini', 'value' => 'Rp '.number_format($revenueToday, 0, ',', '.'), 'tone' => 'accent', 'icon' => 'payments'],
+['label' => 'Order Aktif', 'value' => $activeOrders, 'tone' => 'primary', 'icon' => 'flash_on'],
+['label' => 'Bahan Kritis', 'value' => $criticalIngredients, 'tone' => $criticalIngredients > 0 ? 'alert' : 'accent', 'icon' => 'warning_amber'],
+];
 @endphp
 
 @section('content')
@@ -19,29 +20,29 @@
     {{-- Summary cards --}}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         @foreach ($cards as $c)
-            @php
-                $bg = match($c['tone']) {
-                    'alert'   => 'bg-alert-50 border-alert',
-                    'accent'  => 'bg-accent-50 border-accent',
-                    default   => 'bg-white border-primary-100',
-                };
-                $iconBg = match($c['tone']) {
-                    'alert'  => 'bg-alert text-white',
-                    'accent' => 'bg-accent text-primary',
-                    default  => 'bg-primary text-white',
-                };
-            @endphp
-            <div class="rounded-2xl border-l-4 {{ $bg }} p-5 shadow-sm">
-                <div class="flex items-start justify-between">
-                    <div>
-                        <p class="text-sm uppercase tracking-wide text-gray-600 font-semibold">{{ $c['label'] }}</p>
-                        <p class="mt-1 font-display text-2xl font-semibold text-primary">{{ $c['value'] }}</p>
-                    </div>
-                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl {{ $iconBg }}">
-                        <x-icon :name="$c['icon']" class="h-5 w-5" />
-                    </span>
+        @php
+        $bg = match($c['tone']) {
+        'alert' => 'bg-alert-50 border-alert',
+        'accent' => 'bg-accent-50 border-accent',
+        default => 'bg-white border-primary-100',
+        };
+        $iconBg = match($c['tone']) {
+        'alert' => 'bg-alert text-white',
+        'accent' => 'bg-accent text-primary',
+        default => 'bg-primary text-white',
+        };
+        @endphp
+        <div class="rounded-2xl border-l-4 {{ $bg }} p-5 shadow-sm">
+            <div class="flex items-start justify-between">
+                <div>
+                    <p class="text-sm uppercase tracking-wide text-gray-600 font-semibold">{{ $c['label'] }}</p>
+                    <p class="mt-1 font-display text-2xl font-semibold text-primary">{{ $c['value'] }}</p>
                 </div>
+                <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl {{ $iconBg }}">
+                    <x-icon :name="$c['icon']" class="h-5 w-5" />
+                </span>
             </div>
+        </div>
         @endforeach
     </div>
 
@@ -55,44 +56,44 @@
             </div>
 
             <div class="overflow-x-auto -mx-1 px-1">
-            <div class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-64 min-w-[420px] sm:min-w-0" role="list" aria-label="Revenue 7 hari terakhir">
-                @foreach ($weekly as $w)
+                <div class="grid grid-cols-7 gap-2 sm:gap-3 items-end h-64 min-w-[420px] sm:min-w-0" role="list" aria-label="Revenue 7 hari terakhir">
+                    @foreach ($weekly as $w)
                     @php
-                        $maxR = max(1, (float) $maxRevenue);
-                        $h = max(6, (int) round(($w['revenue'] / $maxR) * 200));
-                        $isSelected = $w['date'] === $selectedDate;
-                        if ($isSelected) {
-                            $color = 'bg-accent ring-2 ring-primary';
-                        } elseif ($w['is_today']) {
-                            $color = 'bg-accent';
-                        } else {
-                            $color = 'bg-primary/80 hover:bg-primary';
-                        }
-                        $shortValue = $w['revenue'] >= 1_000_000
-                            ? number_format($w['revenue'] / 1_000_000, 1, ',', '.').'jt'
-                            : ($w['revenue'] >= 1000
-                                ? number_format($w['revenue'] / 1000, 0, ',', '.').'rb'
-                                : (string) (int) $w['revenue']);
+                    $maxR = max(1, (float) $maxRevenue);
+                    $h = max(6, (int) round(($w['revenue'] / $maxR) * 200));
+                    $isSelected = $w['date'] === $selectedDate;
+                    if ($isSelected) {
+                    $color = 'bg-accent ring-2 ring-primary';
+                    } elseif ($w['is_today']) {
+                    $color = 'bg-accent';
+                    } else {
+                    $color = 'bg-primary/80 hover:bg-primary';
+                    }
+                    $shortValue = $w['revenue'] >= 1_000_000
+                    ? number_format($w['revenue'] / 1_000_000, 1, ',', '.').'jt'
+                    : ($w['revenue'] >= 1000
+                    ? number_format($w['revenue'] / 1000, 0, ',', '.').'rb'
+                    : (string) (int) $w['revenue']);
                     @endphp
                     <div class="flex h-full min-w-0 flex-col items-center" role="listitem">
                         <div class="flex min-h-0 w-full flex-1 flex-col items-center justify-end gap-2">
                             <span class="text-xs font-semibold text-primary tabular-nums" aria-hidden="true">{{ $shortValue }}</span>
-                        <a href="{{ route('admin.dashboard', ['date' => $w['date']]) }}#stats"
-                           class="w-full {{ $color }} rounded-t-lg relative group focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition"
-                           style="height: {{ $h }}px"
-                           aria-label="{{ $w['label'] }}: Rp {{ number_format($w['revenue'], 0, ',', '.') }}{{ $w['is_today'] ? ' (hari ini)' : '' }}{{ $isSelected ? ' (terpilih)' : '' }}"
-                           @if ($isSelected) aria-current="true" @endif>
-                            <span class="absolute -top-9 left-1/2 -translate-x-1/2 hidden group-hover:block group-focus:block bg-primary text-white text-xs px-2 py-1 rounded whitespace-nowrap pointer-events-none">
-                                Rp {{ number_format($w['revenue'], 0, ',', '.') }}
-                            </span>
-                        </a>
+                            <a href="{{ route($dashRoute, ['date' => $w['date']]) }}#stats"
+                                class="w-full {{ $color }} rounded-t-lg relative group focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition"
+                                style="height: {{ $h }}px"
+                                aria-label="{{ $w['label'] }}: Rp {{ number_format($w['revenue'], 0, ',', '.') }}{{ $w['is_today'] ? ' (hari ini)' : '' }}{{ $isSelected ? ' (terpilih)' : '' }}"
+                                @if ($isSelected) aria-current="true" @endif>
+                                <span class="absolute -top-9 left-1/2 -translate-x-1/2 hidden group-hover:block group-focus:block bg-primary text-white text-xs px-2 py-1 rounded whitespace-nowrap pointer-events-none">
+                                    Rp {{ number_format($w['revenue'], 0, ',', '.') }}
+                                </span>
+                            </a>
                         </div>
                         <div class="flex h-10 w-full shrink-0 items-start justify-center pt-1 text-sm leading-tight {{ $isSelected ? 'text-primary font-semibold' : 'text-gray-500' }} text-center">
                             {{ $w['label'] }}{{ $w['is_today'] ? ' •' : '' }}
                         </div>
                     </div>
-                @endforeach
-            </div>
+                    @endforeach
+                </div>
             </div>
         </div>
 
@@ -101,38 +102,38 @@
             <h2 class="font-display font-semibold text-primary mb-4">Top 5 Menu (30 hari)</h2>
 
             @if ($topMenus->isEmpty())
-                <div class="text-center py-10 text-sm text-gray-500">
-                    <x-icon name="inbox" class="mx-auto h-10 w-10 text-gray-300 mb-2" />
-                    Belum ada penjualan
-                </div>
+            <div class="text-center py-10 text-sm text-gray-500">
+                <x-icon name="inbox" class="mx-auto h-10 w-10 text-gray-300 mb-2" />
+                Belum ada penjualan
+            </div>
             @else
-                <ul class="space-y-3">
-                    @foreach ($topMenus as $m)
-                        <li class="flex items-center justify-between">
-                            <div class="flex items-center gap-3">
-                                <span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-white text-xs font-semibold">
-                                    {{ $loop->iteration }}
-                                </span>
-                                <div>
-                                    <div class="text-sm font-medium text-primary">{{ $m->menu?->name ?? '-' }}</div>
-                                    <div class="text-xs text-gray-500">Rp {{ number_format((float) ($m->menu?->price ?? 0), 0, ',', '.') }}</div>
-                                </div>
-                            </div>
-                            <span class="text-sm font-semibold text-accent-dark">{{ $m->total_qty }}×</span>
-                        </li>
-                    @endforeach
-                </ul>
+            <ul class="space-y-3">
+                @foreach ($topMenus as $m)
+                <li class="flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary text-white text-xs font-semibold">
+                            {{ $loop->iteration }}
+                        </span>
+                        <div>
+                            <div class="text-sm font-medium text-primary">{{ $m->menu?->name ?? '-' }}</div>
+                            <div class="text-xs text-gray-500">Rp {{ number_format((float) ($m->menu?->price ?? 0), 0, ',', '.') }}</div>
+                        </div>
+                    </div>
+                    <span class="text-sm font-semibold text-accent-dark">{{ $m->total_qty }}×</span>
+                </li>
+                @endforeach
+            </ul>
             @endif
         </div>
     </div>
 
     {{-- ───── Statistik untuk candle terpilih ───── --}}
     @php
-        $isToday = $selectedDate === now()->toDateString();
-        $selectedLabel = \Carbon\Carbon::parse($selectedDate)->isoFormat('dddd, D MMMM YYYY');
-        $peak = $selected['peak_hour'];
-        $rateBadge = $selected['cancellation_rate'] >= 20 ? 'is-danger'
-            : ($selected['cancellation_rate'] >= 10 ? 'is-warning' : 'is-success');
+    $isToday = $selectedDate === now()->toDateString();
+    $selectedLabel = \Carbon\Carbon::parse($selectedDate)->isoFormat('dddd, D MMMM YYYY');
+    $peak = $selected['peak_hour'];
+    $rateBadge = $selected['cancellation_rate'] >= 20 ? 'is-danger'
+    : ($selected['cancellation_rate'] >= 10 ? 'is-warning' : 'is-success');
     @endphp
 
     <div id="stats" class="bg-white rounded-2xl border border-primary-100 shadow-sm">
@@ -144,7 +145,7 @@
                 </p>
             </div>
             @if (! $isToday)
-                <a href="{{ route('admin.dashboard') }}#stats" class="btn-action btn-info">← Kembali ke hari ini</a>
+            <a href="{{ route($dashRoute) }}#stats" class="btn-action btn-info">← Kembali ke hari ini</a>
             @endif
         </div>
 
@@ -171,9 +172,9 @@
                 </p>
                 <p class="text-xs text-gray-500 mt-1">
                     @if ($selected['subtotal'] > 0)
-                        {{ number_format($selected['total_discount'] / $selected['subtotal'] * 100, 1) }}% dari subtotal
+                    {{ number_format($selected['total_discount'] / $selected['subtotal'] * 100, 1) }}% dari subtotal
                     @else
-                        —
+                    —
                     @endif
                 </p>
             </div>
@@ -182,13 +183,13 @@
             <div class="bg-white p-5">
                 <p class="text-sm uppercase tracking-wide text-gray-600 font-semibold">Jam Tersibuk</p>
                 @if ($peak)
-                    <p class="mt-1 font-display text-2xl font-semibold text-primary tabular-nums">
-                        {{ str_pad((string) $peak['hour'], 2, '0', STR_PAD_LEFT) }}:00–{{ str_pad((string) ($peak['hour'] + 1), 2, '0', STR_PAD_LEFT) }}:00
-                    </p>
-                    <p class="text-xs text-gray-500 mt-1">{{ $peak['count'] }} order pada jam ini</p>
+                <p class="mt-1 font-display text-2xl font-semibold text-primary tabular-nums">
+                    {{ str_pad((string) $peak['hour'], 2, '0', STR_PAD_LEFT) }}:00–{{ str_pad((string) ($peak['hour'] + 1), 2, '0', STR_PAD_LEFT) }}:00
+                </p>
+                <p class="text-xs text-gray-500 mt-1">{{ $peak['count'] }} order pada jam ini</p>
                 @else
-                    <p class="mt-1 font-display text-2xl font-semibold text-gray-400">—</p>
-                    <p class="text-xs text-gray-500 mt-1">Belum ada order</p>
+                <p class="mt-1 font-display text-2xl font-semibold text-gray-400">—</p>
+                <p class="text-xs text-gray-500 mt-1">Belum ada order</p>
                 @endif
             </div>
 
@@ -206,19 +207,19 @@
             <div class="bg-white p-5 sm:col-span-2 lg:col-span-1">
                 <p class="text-sm uppercase tracking-wide text-gray-600 font-semibold mb-2">Top 3 Menu Hari Ini</p>
                 @if ($selected['top_menus']->isEmpty())
-                    <p class="text-sm text-gray-400 italic">Belum ada penjualan</p>
+                <p class="text-sm text-gray-400 italic">Belum ada penjualan</p>
                 @else
-                    <ol class="space-y-2">
-                        @foreach ($selected['top_menus'] as $m)
-                            <li class="flex items-center justify-between gap-3 text-sm">
-                                <div class="flex items-center gap-2 min-w-0">
-                                    <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-white text-xs font-semibold">{{ $loop->iteration }}</span>
-                                    <span class="font-medium text-primary truncate">{{ $m->menu?->name ?? '-' }}</span>
-                                </div>
-                                <span class="text-xs font-semibold text-accent-dark tabular-nums shrink-0">{{ $m->total_qty }}×</span>
-                            </li>
-                        @endforeach
-                    </ol>
+                <ol class="space-y-2">
+                    @foreach ($selected['top_menus'] as $m)
+                    <li class="flex items-center justify-between gap-3 text-sm">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-white text-xs font-semibold">{{ $loop->iteration }}</span>
+                            <span class="font-medium text-primary truncate">{{ $m->menu?->name ?? '-' }}</span>
+                        </div>
+                        <span class="text-xs font-semibold text-accent-dark tabular-nums shrink-0">{{ $m->total_qty }}×</span>
+                    </li>
+                    @endforeach
+                </ol>
                 @endif
             </div>
         </div>
